@@ -499,20 +499,28 @@ function renderDiscordPanel(data) {
     joinButton.textContent = 'Войти в канал';
     joinButton.disabled = true;
 
-    fetch('/api/discord/channels')
-      .then((res) => res.json())
+    apiGet('/api/discord/channels')
       .then((json) => {
-        if (!json.guilds) return;
-        for (const guild of json.guilds) {
+        const guilds = json.guilds || [];
+        let count = 0;
+        for (const guild of guilds) {
           for (const channel of guild.channels) {
             const option = document.createElement('option');
             option.value = channel.id;
             option.textContent = `${guild.name} · ${channel.name}`;
             select.appendChild(option);
+            count += 1;
           }
         }
+        if (count === 0) {
+          placeholder.textContent = guilds.length
+            ? 'На сервере нет голосовых каналов'
+            : 'Бот не состоит ни на одном сервере';
+        }
       })
-      .catch(() => {});
+      .catch((error) => {
+        placeholder.textContent = `Не удалось загрузить каналы: ${error.message}`;
+      });
 
     select.addEventListener('change', () => {
       joinButton.disabled = !select.value;
