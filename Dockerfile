@@ -4,6 +4,18 @@ FROM node:20-bookworm-slim
 WORKDIR /app
 ENV NODE_ENV=production
 
+# yt-dlp — самостоятельный бинарник (без Python). Нужен боту, чтобы YouTube
+# не блокировал серверный IP. Если сборка не сможет его скачать — образ всё
+# равно соберётся (|| true), бот просто останется без Discord-звука.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends curl ca-certificates \
+ && curl -fsSL -o /usr/local/bin/yt-dlp \
+      https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux \
+ && chmod +x /usr/local/bin/yt-dlp \
+ && yt-dlp --version || true \
+ && apt-get purge -y curl && apt-get autoremove -y \
+ && rm -rf /var/lib/apt/lists/*
+
 # Зависимости отдельным слоем — быстрее пересборка.
 COPY package.json package-lock.json ./
 # ffmpeg-static скачивает бинарник в postinstall, поэтому скрипты не отключаем.

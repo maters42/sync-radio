@@ -27,10 +27,41 @@ function hasYtDlp() {
 function ytdlpStream(url) {
   const child = spawn(
     'yt-dlp',
-    ['-f', 'bestaudio/best', '-o', '-', '--no-playlist', '--quiet', '--no-warnings', url],
+    [
+      '-f',
+      'bestaudio/best',
+      '-o',
+      '-',
+      '--no-playlist',
+      '--quiet',
+      '--no-warnings',
+      // На серверных IP YouTube часто отдаёт пустоту клиенту web — просим
+      // альтернативные клиенты, они реже попадают под «confirm you're not a bot».
+      '--extractor-args',
+      'youtube:player_client=android,web_safari,tv',
+      url,
+    ],
     { stdio: ['ignore', 'pipe', 'ignore'] },
   );
   return child.stdout;
+}
+
+/**
+ * Понятный текст вместо технического «Could not prepare player».
+ * YouTube на IP дата-центров отдаёт заглушку, и библиотеки падают так.
+ */
+function humanizePlayError(message) {
+  const text = String(message || '');
+  if (/Could not prepare player|Could not play|player script|n-sig|signature/i.test(text)) {
+    return 'YouTube заблокировал сервер (IP дата-центра). Слушайте в режиме «🎵 Браузер» или запустите бота на своём ПК.';
+  }
+  if (/Sign in to confirm|not a bot|confirm your age|429|Too Many Requests/i.test(text)) {
+    return 'YouTube требует вход/капчу для серверного IP. Слушайте в режиме «🎵 Браузер».';
+  }
+  if (/Video unavailable|Private video|removed/i.test(text)) {
+    return 'Видео недоступно (удалено или закрытое).';
+  }
+  return text;
 }
 
 /**
@@ -245,7 +276,7 @@ export class DiscordBot {
     this.player.on('error', (error) => {
       if (this._stopping || /Premature close|aborted/i.test(error.message)) return;
       console.error('[discord] player:', error.message);
-      this.radio.log(`Ошибка плеера Discord: ${error.message}`, 'error');
+      this.radio.log(`Ошибка плеера Discord: ${humanizePlayError(error.message)}`, 'error');
       this.radio.onTrackEnd('discord');
     });
 
@@ -409,7 +440,7 @@ export class DiscordBot {
       this.announce(track);
     } catch (error) {
       console.error('[discord] play:', error.message);
-      this.radio.log(`Не удалось включить в Discord: ${error.message}`, 'error');
+      this.radio.log(`Не удалось включить в Discord: ${humanizePlayError(error.message)}`, 'error');
       setTimeout(() => this.radio.onTrackEnd('discord'), 1500);
     }
   }
