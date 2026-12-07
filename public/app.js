@@ -39,6 +39,10 @@ const GUIDE_TIPS = [
   'Кто добавил больше всех треков, попадает в «🏆 Топ DJ».',
   'Звук у всех синхронный: даже если кто-то зашёл позже, он догонит позицию.',
   'Пауза и пропуск — для админов, обычные слушатели пропускают голосованием.',
+  'Сверху есть вкладки: «Чат», «Люди», «События» — портал не только про музыку.',
+  'В «Чате» можно болтать с теми, кто сейчас в комнате. Незнакомые сообщения подсвечиваются счётчиком.',
+  'Загляни в «События»: там афиша канала с обратным отсчётом и голосования.',
+  'Не знаешь, чем заняться? Открой «Обзор» — там пульс канала и статус сервера.',
 ];
 
 const $ = (id) => document.getElementById(id);
@@ -65,6 +69,11 @@ const state = {
   guideTipIndex: 0,
   guideMinimized: false,
   profileUser: null,
+  activeTab: 'overview',
+  chatUnread: 0,
+  lastChatId: null,
+  memberFilter: '',
+  lastActivityId: null,
 };
 
 // ------------------------------------------------------------------ профиль
@@ -200,6 +209,7 @@ function connect(password = '') {
     $('join-screen').hidden = true;
     $('app').hidden = false;
     state.joining = false;
+    loadTab();
     renderMe();
     showGuide();
   });
@@ -330,6 +340,10 @@ function render() {
   renderActivity(data);
   renderSource(data);
   renderDiscordPanel(data);
+  renderChat(data);
+  renderMembers(data);
+  renderEvents(data);
+  renderPolls(data);
   updateGuide(data);
 }
 
@@ -556,6 +570,8 @@ function toggleGuide() {
 function guideContent(data) {
   const d = data.discord || {};
   const users = data.users || [];
+  const events = data.community?.events || [];
+  const nextEvent = events.find((event) => event.at > Date.now());
 
   if (state.muted && data.source === 'browser' && data.current) {
     return {
@@ -563,13 +579,31 @@ function guideContent(data) {
       actions: [{ label: '🔈 Включить звук', run: unmute }],
     };
   }
-  if (!data.current && !(data.queue || []).length) {
+  if (state.chatUnread > 0 && state.activeTab !== 'chat') {
     return {
-      text: 'Комната пока тихая. Кинь ссылку на YouTube или жми «Удиви меня» — и начнём 🎶',
+      text: `В чате ${state.chatUnread} ${plural(
+        state.chatUnread,
+        'новое сообщение',
+        'новых сообщения',
+        'новых сообщений',
+      )} — загляни, вдруг там про тебя 👀`,
+      actions: [{ label: '💬 Открыть чат', run: () => setTab('chat') }],
+    };
+  }
+  if (!data.current && !(data.queue || []).length) {
+    const hint = nextEvent ? ` А ещё скоро «${nextEvent.title}» — ${eventCountdown(nextEvent.at)}.` : '';
+    return {
+      text: `Комната пока тихая. Кинь ссылку на YouTube или жми «Удиви меня» — и начнём 🎶${hint}`,
       actions: [
-        { label: '🎲 Удиви меня', run: surprise },
-        { label: '✏️ Добавить трек', run: () => $('add-input').focus() },
+        { label: '🎲 Удиви меня', run: () => (setTab('music'), surprise()) },
+        { label: '✏️ Добавить трек', run: () => (setTab('music'), $('add-input').focus()) },
       ],
+    };
+  }
+  if (nextEvent) {
+    return {
+      text: `Скоро в канале: «${nextEvent.title}» — ${eventCountdown(nextEvent.at)}. Планируй вечер 😉`,
+      actions: [{ label: '📅 Афиша', run: () => setTab('events') }],
     };
   }
   if (d.status === 'error') {
@@ -586,8 +620,8 @@ function guideContent(data) {
   }
   if (users.length >= 2) {
     return {
-      text: `Нас уже ${users.length}! Отличная компания — добавь трек в общий котёл 🎉`,
-      actions: [],
+      text: `Нас уже ${users.length}! Отличная компания — добавь трек в общий котёл или загляни в чат 🎉`,
+      actions: [{ label: '💬 Чат', run: () => setTab('chat') }],
     };
   }
   return {
@@ -846,11 +880,10 @@ function renderQueue(data) {
   });
 }
 
-function renderActivity(data) {
-  const list = $('activity');
-  const items = data.activity || [];
+function fillActivity(list, items) {
+  if (!list) return;
   list.innerHTML = '';
-  items.slice(0, 25).forEach((entry) => {
+  items.forEach((entry) => {
     const li = document.createElement('li');
     const dot = document.createElement('span');
     dot.className = `dot ${entry.kind || ''}`;
@@ -861,6 +894,12 @@ function renderActivity(data) {
     li.append(dot, text, time);
     list.appendChild(li);
   });
+}
+
+function renderActivity(data) {
+  const items = data.activity || [];
+  fillActivity($('activity'), items.slice(0, 25));
+  fillActivity($('chat-activity'), items.slice(0, 18));
 }
 
 function renderSource(data) {
@@ -986,6 +1025,394 @@ function renderDiscordPanel(data) {
       '<code>DISCORD_TOKEN=...</code><br /><code>VOICE_CHANNEL_ID=...</code>';
     panel.appendChild(hint);
   }
+}
+
+// ---------------------------------------------------------------- вкладки
+
+const TAB_KEY = 'sync-radio-tab';
+const TABS = ['overview', 'music', 'chat', 'people', 'events'];
+
+function setTab(name, { silent = false } = {}) {
+  if (!TABS.includes(name)) name = 'overview';
+  state.activeTab = name;
+  try {
+    localStorage.setItem(TAB_KEY, name);
+  } catch {
+    /* ignore */
+  }
+  document.querySelectorAll('.tab-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.tab === name);
+  });
+  document.querySelectorAll('.tab-panel').forEach((panel) => {
+    panel.hidden = panel.dataset.panel !== name;
+  });
+  if (name === 'chat') {
+    state.chatUnread = 0;
+    renderChatBadge();
+    requestAnimationFrame(() => scrollChat(true));
+  }
+  if (name === 'music') {
+    // Плеер живёт в скрытой панели — после показа выравниваем позицию.
+    setTimeout(() => syncPlayer(true), 60);
+  }
+  if (!silent && state.server) render(state.server);
+}
+
+function loadTab() {
+  let saved = 'overview';
+  try {
+    saved = localStorage.getItem(TAB_KEY) || 'overview';
+  } catch {
+    /* ignore */
+  }
+  setTab(saved, { silent: true });
+}
+
+// -------------------------------------------------------------------- чат
+
+function scrollChat(force = false) {
+  const log = $('chat-log');
+  if (!log) return;
+  const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 140;
+  if (force || nearBottom) log.scrollTop = log.scrollHeight;
+}
+
+function renderChatBadge() {
+  const badge = $('chat-badge');
+  if (!badge) return;
+  badge.hidden = state.chatUnread <= 0;
+  badge.textContent = state.chatUnread > 9 ? '9+' : String(state.chatUnread);
+}
+
+function chatMessageEl(message) {
+  const row = document.createElement('div');
+  row.className = 'chat-msg';
+  if (message.user?.id && message.user.id === state.me?.id) row.classList.add('mine');
+
+  const avatar = document.createElement('button');
+  avatar.type = 'button';
+  avatar.className = 'chat-avatar';
+  avatar.style.background = message.user?.color || '#45d6f5';
+  avatar.textContent = initials(message.user?.name);
+  avatar.title = message.user?.name || '';
+  avatar.addEventListener('click', () => openProfile(message.user, false));
+
+  const body = document.createElement('div');
+  body.className = 'chat-body';
+
+  const head = document.createElement('div');
+  head.className = 'chat-head';
+  const name = document.createElement('span');
+  name.className = 'chat-name';
+  name.textContent = message.user?.name || 'Гость';
+  if (message.user?.color) name.style.color = message.user.color;
+  const time = document.createElement('time');
+  time.textContent = new Date(message.at).toLocaleTimeString('ru-RU', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+  head.append(name, time);
+
+  const text = document.createElement('div');
+  text.className = 'chat-text';
+  text.textContent = message.text;
+
+  body.append(head, text);
+  row.append(avatar, body);
+  return row;
+}
+
+function renderChat(data) {
+  const log = $('chat-log');
+  if (!log) return;
+  const messages = data.community?.chat || [];
+  const last = messages[messages.length - 1]?.id || null;
+
+  // Пришло новое чужое сообщение, а мы не в чате — копим счётчик.
+  if (state.lastChatId && last && last !== state.lastChatId && state.activeTab !== 'chat') {
+    const fresh = messages.filter(
+      (message) => message.id !== state.lastChatId && message.user?.id !== state.me?.id,
+    );
+    if (fresh.length) state.chatUnread += fresh.length;
+  }
+  state.lastChatId = last;
+
+  const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 140;
+  const signature = messages.map((message) => message.id).join(',');
+  if (log.dataset.sig !== signature) {
+    log.dataset.sig = signature;
+    log.innerHTML = '';
+    messages.forEach((message) => log.appendChild(chatMessageEl(message)));
+    if (nearBottom || state.activeTab === 'chat') scrollChat(true);
+  }
+
+  $('chat-empty').hidden = messages.length > 0;
+  $('chat-count').textContent = `${messages.length} ${plural(
+    messages.length,
+    'сообщение',
+    'сообщения',
+    'сообщений',
+  )}`;
+  renderChatBadge();
+}
+
+// ------------------------------------------------------------------ люди
+
+function renderMembers(data) {
+  const grid = $('members-grid');
+  if (!grid) return;
+  const members = data.members || [];
+  $('members-count').textContent = String(members.length);
+
+  // Список «в сети» в чате.
+  const online = $('chat-online-list');
+  if (online) {
+    online.innerHTML = '';
+    const users = data.users || [];
+    $('chat-online-count').textContent = String(users.length);
+    users.forEach((user) => {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'member-list-row';
+      const avatar = document.createElement('span');
+      avatar.className = 'member-avatar sm';
+      avatar.style.background = user.color || '#45d6f5';
+      avatar.textContent = initials(user.name);
+      const label = document.createElement('span');
+      label.className = 'member-list-name';
+      label.textContent = user.name;
+      row.append(avatar, label);
+      const badge = roleBadge(user.role);
+      if (badge) row.appendChild(badge);
+      row.addEventListener('click', () => openProfile(user, true));
+      online.appendChild(row);
+    });
+    if (!users.length) {
+      const empty = document.createElement('p');
+      empty.className = 'empty muted';
+      empty.textContent = 'Никого нет в сети.';
+      online.appendChild(empty);
+    }
+  }
+
+  const filter = state.memberFilter.trim().toLowerCase();
+  const shown = filter
+    ? members.filter((user) => (user.name || '').toLowerCase().includes(filter))
+    : members;
+
+  grid.innerHTML = '';
+  for (const user of shown) {
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = `member-card${user.online ? ' online' : ''}`;
+
+    const avatar = document.createElement('span');
+    avatar.className = 'member-avatar';
+    avatar.style.background = user.color || '#45d6f5';
+    avatar.textContent = initials(user.name);
+    if (user.online) {
+      const dot = document.createElement('span');
+      dot.className = 'member-online';
+      dot.title = 'В сети';
+      avatar.appendChild(dot);
+    }
+
+    const info = document.createElement('span');
+    info.className = 'member-info';
+    const name = document.createElement('span');
+    name.className = 'member-name';
+    name.textContent = user.name;
+    const sub = document.createElement('span');
+    sub.className = 'member-sub';
+    sub.textContent = `${roleLabel(user)} · ${user.tracksAdded || 0} треков`;
+    info.append(name, sub);
+
+    card.append(avatar, info);
+    card.addEventListener('click', () => openProfile(user, user.online));
+    grid.appendChild(card);
+  }
+  $('members-empty').hidden = shown.length > 0;
+}
+
+// ---------------------------------------------------------------- события
+
+function formatEventDate(ts) {
+  return new Date(ts).toLocaleString('ru-RU', {
+    day: 'numeric',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function eventCountdown(ts) {
+  const diff = ts - Date.now();
+  if (diff <= 0) return 'уже идёт';
+  const minutes = Math.floor(diff / 60000);
+  if (minutes < 60) return `через ${minutes} мин`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `через ${hours} ч`;
+  return `через ${Math.floor(hours / 24)} д`;
+}
+
+function renderEvents(data) {
+  const list = $('events-list');
+  if (!list) return;
+  const events = data.community?.events || [];
+  $('event-admin').hidden = !isModerator();
+  list.innerHTML = '';
+
+  for (const event of events) {
+    const li = document.createElement('li');
+    li.className = `event-item${event.at < Date.now() ? ' past' : ''}`;
+
+    const when = document.createElement('div');
+    when.className = 'event-when';
+    const date = document.createElement('b');
+    date.textContent = formatEventDate(event.at);
+    const count = document.createElement('span');
+    count.textContent = eventCountdown(event.at);
+    when.append(date, count);
+
+    const info = document.createElement('div');
+    info.className = 'event-info';
+    const title = document.createElement('div');
+    title.className = 'event-title';
+    title.textContent = event.title;
+    const meta = document.createElement('div');
+    meta.className = 'event-meta';
+    meta.textContent = `${event.place || 'Discord'} · ${event.createdBy?.name || '—'}`;
+    info.append(title, meta);
+    if (event.note) {
+      const note = document.createElement('p');
+      note.className = 'event-note';
+      note.textContent = event.note;
+      info.appendChild(note);
+    }
+
+    li.append(when, info);
+
+    if (isModerator()) {
+      const remove = document.createElement('button');
+      remove.className = 'q-btn danger';
+      remove.title = 'Удалить событие';
+      remove.textContent = '✕';
+      remove.addEventListener('click', () => {
+        state.socket?.emit('event-remove', event.id, (result) => {
+          if (!result?.ok) toast(result?.error || 'Не удалось удалить', 'err');
+        });
+      });
+      li.appendChild(remove);
+    }
+    list.appendChild(li);
+  }
+  $('events-empty').hidden = events.length > 0;
+}
+
+// -------------------------------------------------------------- голосования
+
+function pollVoters(poll) {
+  const ids = new Set();
+  for (const option of poll.options) {
+    for (const id of option.votes || []) ids.add(id);
+  }
+  return ids;
+}
+
+function renderPolls(data) {
+  const box = $('polls-list');
+  if (!box) return;
+  const polls = data.community?.polls || [];
+  $('poll-admin').hidden = !isModerator();
+  box.innerHTML = '';
+
+  for (const poll of polls) {
+    const card = document.createElement('div');
+    card.className = `poll${poll.closed ? ' closed' : ''}`;
+
+    const head = document.createElement('div');
+    head.className = 'poll-head';
+    const question = document.createElement('div');
+    question.className = 'poll-question';
+    question.textContent = poll.question;
+    head.appendChild(question);
+    if (poll.closed) {
+      const tag = document.createElement('span');
+      tag.className = 'card-tag';
+      tag.textContent = 'ЗАКРЫТО';
+      head.appendChild(tag);
+    }
+
+    const total = pollVoters(poll).size;
+    const options = document.createElement('div');
+    options.className = 'poll-options';
+
+    for (const option of poll.options) {
+      const votes = (option.votes || []).length;
+      const percent = total ? Math.round((votes / total) * 100) : 0;
+      const voted = (option.votes || []).includes(state.me?.id);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `poll-option${voted ? ' voted' : ''}`;
+      btn.disabled = poll.closed;
+      btn.addEventListener('click', () => {
+        state.socket?.emit(
+          'poll-vote',
+          { pollId: poll.id, optionId: option.id },
+          (result) => {
+            if (!result?.ok) toast(result?.error || 'Не удалось проголосовать', 'err');
+          },
+        );
+      });
+
+      const fill = document.createElement('span');
+      fill.className = 'poll-fill';
+      fill.style.width = `${percent}%`;
+      const label = document.createElement('span');
+      label.className = 'poll-label';
+      label.textContent = option.label;
+      const score = document.createElement('span');
+      score.className = 'poll-score';
+      score.textContent = `${votes} · ${percent}%`;
+      btn.append(fill, label, score);
+      options.appendChild(btn);
+    }
+
+    const foot = document.createElement('div');
+    foot.className = 'poll-foot';
+    const meta = document.createElement('span');
+    meta.className = 'muted';
+    meta.textContent = `${total} ${plural(total, 'голос', 'голоса', 'голосов')}${
+      poll.multiple ? ' · мультивыбор' : ''
+    }`;
+    foot.appendChild(meta);
+
+    if (isModerator()) {
+      const actions = document.createElement('span');
+      actions.className = 'poll-actions';
+      if (!poll.closed) {
+        actions.appendChild(
+          miniButton('Закрыть', '', () => {
+            state.socket?.emit('poll-close', poll.id, (result) => {
+              if (!result?.ok) toast(result?.error || 'Ошибка', 'err');
+            });
+          }),
+        );
+      }
+      actions.appendChild(
+        miniButton('Удалить', 'danger', () => {
+          state.socket?.emit('poll-remove', poll.id, (result) => {
+            if (!result?.ok) toast(result?.error || 'Ошибка', 'err');
+          });
+        }),
+      );
+      foot.appendChild(actions);
+    }
+
+    card.append(head, options, foot);
+    box.appendChild(card);
+  }
+  $('polls-empty').hidden = polls.length > 0;
 }
 
 // ------------------------------------------------------------------- плеер
@@ -1506,6 +1933,102 @@ function bindEvents() {
   });
 
   $('btn-unmute').addEventListener('click', unmute);
+
+  // ---- вкладки
+  $('tabbar').addEventListener('click', (event) => {
+    const button = event.target.closest('.tab-btn');
+    if (button) setTab(button.dataset.tab);
+  });
+  $('btn-goto-chat').addEventListener('click', () => setTab('chat'));
+  $('btn-goto-events').addEventListener('click', () => setTab('events'));
+
+  // ---- чат
+  $('chat-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    const input = $('chat-input');
+    const text = input.value.trim();
+    if (!text) return;
+    const button = $('chat-send');
+    button.disabled = true;
+    state.socket?.emit('chat-send', { text }, (result) => {
+      button.disabled = false;
+      if (result?.ok) {
+        input.value = '';
+        input.focus();
+        scrollChat(true);
+      } else {
+        toast(result?.error || 'Не удалось отправить', 'err');
+      }
+    });
+  });
+
+  // ---- поиск по участникам
+  $('members-search').addEventListener('input', (event) => {
+    state.memberFilter = event.target.value;
+    if (state.server) renderMembers(state.server);
+  });
+
+  // ---- афиша
+  $('event-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    const title = $('event-title').value.trim();
+    const atValue = $('event-at').value;
+    const at = atValue ? new Date(atValue).getTime() : NaN;
+    if (!title) return toast('Введите название события', 'err');
+    if (!Number.isFinite(at)) return toast('Выберите дату и время', 'err');
+    const button = $('event-create');
+    button.disabled = true;
+    state.socket?.emit(
+      'event-add',
+      {
+        title,
+        at,
+        place: $('event-place').value.trim(),
+        note: $('event-note').value.trim(),
+      },
+      (result) => {
+        button.disabled = false;
+        if (result?.ok) {
+          $('event-title').value = '';
+          $('event-at').value = '';
+          $('event-place').value = '';
+          $('event-note').value = '';
+          toast('Событие добавлено в афишу', 'ok');
+        } else {
+          toast(result?.error || 'Не удалось добавить событие', 'err');
+        }
+      },
+    );
+  });
+
+  // ---- голосования
+  $('poll-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    const question = $('poll-question').value.trim();
+    const options = $('poll-options')
+      .value.split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean);
+    if (!question) return toast('Введите вопрос', 'err');
+    if (options.length < 2) return toast('Нужно минимум два варианта', 'err');
+    const button = $('poll-create');
+    button.disabled = true;
+    state.socket?.emit(
+      'poll-create',
+      { question, options, multiple: $('poll-multiple').checked },
+      (result) => {
+        button.disabled = false;
+        if (result?.ok) {
+          $('poll-question').value = '';
+          $('poll-options').value = '';
+          $('poll-multiple').checked = false;
+          toast('Голосование запущено', 'ok');
+        } else {
+          toast(result?.error || 'Не удалось создать голосование', 'err');
+        }
+      },
+    );
+  });
 
   // ---- портал, гид, профили
   $('btn-about').addEventListener('click', openAbout);

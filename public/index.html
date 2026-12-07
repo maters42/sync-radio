@@ -4,34 +4,36 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Портал Discord-сервера — Sync Radio</title>
-    <meta name="theme-color" content="#0a0a12" />
+    <meta name="theme-color" content="#05080a" />
     <link
       rel="icon"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='24' fill='%238b5cf6'/%3E%3Cpath d='M40 30l30 20-30 20z' fill='white'/%3E%3C/svg%3E"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='14' fill='%23081014'/%3E%3Cpath d='M50 16l26 15v38L50 84 24 69V31z' fill='none' stroke='%2345d6f5' stroke-width='5'/%3E%3Cpath d='M43 38l22 12-22 12z' fill='%2345d6f5'/%3E%3C/svg%3E"
     />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="styles.css?v=4" />
+    <link rel="stylesheet" href="styles.css?v=6" />
   </head>
   <body>
+    <div class="scanlines" aria-hidden="true"></div>
     <div class="glow glow-a"></div>
     <div class="glow glow-b"></div>
-    <div class="glow glow-c"></div>
 
     <div id="join-screen" class="join-screen">
       <form id="join-form" class="join-card">
+        <div class="join-frame" aria-hidden="true"></div>
         <div class="brand">
           <span class="brand-mark">▶</span>
-          <span>Sync Radio</span>
+          <span>SYNC RADIO</span>
         </div>
+        <p class="join-kicker">ДОСТУП К ПОРТАЛУ СЕРВЕРА</p>
         <h1>Слушайте музыку вместе</h1>
         <p class="muted">
-          Портал нашего Discord-сервера. Общая очередь, синхронный плеер и
-          компания друзей — заходи и включайся.
+          Портал нашего Discord-сервера. Общая очередь, синхронный плеер, чат,
+          афиша и голосования — заходи и включайся.
         </p>
         <label class="field">
           <span>Ваше имя</span>
@@ -56,145 +58,278 @@
           <span class="brand-mark">▶</span>
           <span id="brand-name">Sync Radio</span>
         </div>
+
+        <nav class="tabbar" id="tabbar">
+          <button class="tab-btn active" data-tab="overview"><span class="tab-dot"></span>Обзор</button>
+          <button class="tab-btn" data-tab="music"><span class="tab-dot"></span>Музыка</button>
+          <button class="tab-btn" data-tab="chat">
+            <span class="tab-dot"></span>Чат
+            <span class="tab-badge" id="chat-badge" hidden>0</span>
+          </button>
+          <button class="tab-btn" data-tab="people"><span class="tab-dot"></span>Люди</button>
+          <button class="tab-btn" data-tab="events"><span class="tab-dot"></span>События</button>
+        </nav>
+
         <div class="topbar-right">
           <div class="badge" id="listeners-badge">0 слушателей</div>
           <div class="badge discord" id="discord-badge">Discord: не подключён</div>
           <div class="me" id="me-badge"></div>
-          <button class="btn ghost icon-btn" id="btn-about" title="О сервере">ℹ️</button>
-          <button class="btn admin-btn" id="btn-admin" title="Админ-панель">🔑 Админ</button>
+          <button class="btn ghost icon-btn" id="btn-about" title="О сервере">?</button>
+          <button class="btn admin-btn" id="btn-admin" title="Админ-панель">Админ</button>
         </div>
       </header>
 
-      <!-- ---------------------------------------------------------- портал -->
-      <section class="hero" id="hero">
-        <div class="hero-main">
-          <span class="hero-kicker">✦ Discord-портал</span>
-          <h1 class="hero-name" id="hero-name">Sync Radio</h1>
-          <p class="hero-tagline muted" id="hero-tagline">
-            Портал нашего Discord-сервера — музыка, друзья и хорошее настроение
-          </p>
-          <div class="hero-actions">
-            <a id="hero-invite" class="btn primary" href="#" target="_blank" rel="noopener" hidden>
-              Вступить в Discord
-            </a>
-            <button class="btn ghost" id="btn-copy-link">🔗 Скопировать ссылку</button>
-            <button class="btn ghost" id="btn-about-2">ℹ️ О сервере</button>
-          </div>
-          <div class="hero-stats" id="hero-stats"></div>
-        </div>
-        <div class="hero-online">
-          <div class="hero-online-head">
-            <span class="live-dot"></span>
-            Сейчас в комнате <span class="count" id="hero-online-count">0</span>
-          </div>
-          <div class="online-avatars" id="online-avatars"></div>
-          <p class="hero-online-empty muted" id="online-empty">Пока никого — стань первым!</p>
-        </div>
-      </section>
-
-      <main class="layout">
-        <section class="card player-card">
-          <div class="player-frame">
-            <div id="player"></div>
-            <div class="player-placeholder" id="player-placeholder">
-              <div class="eq"><span></span><span></span><span></span><span></span><span></span></div>
-              <p>Очередь пуста</p>
-              <small class="muted">Добавьте первый трек — и комната оживёт</small>
-            </div>
-          </div>
-
-          <div class="now-playing">
-            <div class="cover-wrap">
-              <img id="cover" class="cover" alt="" hidden />
-              <div class="cover-bars" id="cover-bars" hidden>
-                <span></span><span></span><span></span><span></span>
+      <div class="panels">
+        <!-- ------------------------------------------------------- обзор -->
+        <section class="tab-panel" data-panel="overview">
+          <section class="hero" id="hero">
+            <div class="hero-main">
+              <span class="hero-kicker">// ПРОТОКОЛ СЕРВЕРА</span>
+              <h1 class="hero-name" id="hero-name">Sync Radio</h1>
+              <p class="hero-tagline muted" id="hero-tagline">
+                Портал нашего Discord-сервера — музыка, друзья и хорошее настроение
+              </p>
+              <div class="hero-actions">
+                <a id="hero-invite" class="btn primary" href="#" target="_blank" rel="noopener" hidden>
+                  Вступить в Discord
+                </a>
+                <button class="btn ghost" id="btn-copy-link">Скопировать ссылку</button>
+                <button class="btn ghost" id="btn-about-2">О сервере</button>
               </div>
+              <div class="hero-stats" id="hero-stats"></div>
             </div>
-            <div class="np-info">
-              <div class="np-title" id="np-title">Ничего не играет</div>
-              <div class="np-artist muted" id="np-artist">Добавьте ссылку на YouTube</div>
-              <div class="np-meta muted" id="np-meta"></div>
+            <div class="hero-online">
+              <div class="hero-online-head">
+                <span class="live-dot"></span>
+                Сейчас в комнате <span class="count" id="hero-online-count">0</span>
+              </div>
+              <div class="online-avatars" id="online-avatars"></div>
+              <p class="hero-online-empty muted" id="online-empty">Пока никого — стань первым!</p>
             </div>
-            <div class="np-time">
-              <span id="time-current">0:00</span>
-              <span class="muted">/</span>
-              <span id="time-total" class="muted">0:00</span>
-            </div>
-          </div>
+          </section>
 
-          <div class="progress"><div class="progress-fill" id="progress"></div></div>
+          <div class="overview-grid">
+            <section class="card">
+              <div class="card-head">
+                <h2>Пульс канала</h2>
+                <span class="card-tag">LIVE</span>
+              </div>
+              <ul class="activity" id="activity"></ul>
+            </section>
 
-          <div class="reactions" id="reactions"></div>
-
-          <div class="controls">
-            <button class="btn icon" id="btn-pause" title="Пауза / продолжить">⏸</button>
-            <button class="btn icon" id="btn-skip" title="Пропустить (голосование)">⏭</button>
-            <button class="btn ghost" id="btn-sync" title="Подогнать позицию">⟳ Синхронизировать</button>
-            <button class="btn ghost" id="btn-unmute" title="Включить звук">🔈 Включить звук</button>
-            <div class="source-switch" id="source-switch">
-              <button data-source="browser" class="active">🔊 Браузер</button>
-              <button data-source="discord">🎧 Discord</button>
-            </div>
-          </div>
-
-          <form id="add-form" class="add-form">
-            <input
-              id="add-input"
-              placeholder="Ссылка на YouTube или название трека"
-              maxlength="500"
-              autocomplete="off"
-            />
-            <button class="btn primary" type="submit" id="add-button">Добавить</button>
-          </form>
-          <div class="chips" id="chips">
-            <button class="chip" data-example="lofi hip hop radio">🎵 Lo-fi</button>
-            <button class="chip" data-example="phonk mix">🔥 Phonk</button>
-            <button class="chip" data-example="rus rap 2024">🎤 Русский рэп</button>
-            <button class="chip surprise" id="btn-surprise" title="Случайный трек">🎲 Удиви меня</button>
+            <section class="card">
+              <div class="card-head">
+                <h2>Статус</h2>
+                <span class="card-tag">SYS</span>
+              </div>
+              <div id="discord-panel" class="discord-panel"></div>
+              <div class="overview-links">
+                <button class="btn ghost" id="btn-goto-chat">Открыть чат</button>
+                <button class="btn ghost" id="btn-goto-events">Афиша событий</button>
+              </div>
+            </section>
           </div>
         </section>
 
-        <aside class="side">
-          <section class="card">
-            <div class="card-head">
-              <h2>Очередь <span class="count" id="queue-count">0</span></h2>
-              <button class="link" id="btn-clear">Очистить</button>
-            </div>
-            <ul class="queue" id="queue"></ul>
-            <p class="empty muted" id="queue-empty">Пока пусто. Добавьте трек выше.</p>
-          </section>
+        <!-- ------------------------------------------------------- музыка -->
+        <section class="tab-panel" data-panel="music" hidden>
+          <main class="layout">
+            <section class="card player-card">
+              <div class="player-frame">
+                <div id="player"></div>
+                <div class="player-placeholder" id="player-placeholder">
+                  <div class="eq"><span></span><span></span><span></span><span></span><span></span></div>
+                  <p>Очередь пуста</p>
+                  <small class="muted">Добавьте первый трек — и комната оживёт</small>
+                </div>
+              </div>
 
-          <section class="card">
-            <div class="card-head">
-              <h2>🏆 Топ DJ</h2>
-            </div>
-            <ol class="leaderboard" id="leaderboard"></ol>
-            <p class="empty muted" id="leaderboard-empty">Добавьте треки — и попадёте в топ.</p>
-          </section>
+              <div class="now-playing">
+                <div class="cover-wrap">
+                  <img id="cover" class="cover" alt="" hidden />
+                  <div class="cover-bars" id="cover-bars" hidden>
+                    <span></span><span></span><span></span><span></span>
+                  </div>
+                </div>
+                <div class="np-info">
+                  <div class="np-title" id="np-title">Ничего не играет</div>
+                  <div class="np-artist muted" id="np-artist">Добавьте ссылку на YouTube</div>
+                  <div class="np-meta muted" id="np-meta"></div>
+                </div>
+                <div class="np-time">
+                  <span id="time-current">0:00</span>
+                  <span class="muted">/</span>
+                  <span id="time-total" class="muted">0:00</span>
+                </div>
+              </div>
 
-          <section class="card">
-            <div class="card-head">
-              <h2>🕘 Недавно играли</h2>
-            </div>
-            <ul class="history" id="history"></ul>
-            <p class="empty muted" id="history-empty">История пуста.</p>
-          </section>
+              <div class="progress"><div class="progress-fill" id="progress"></div></div>
 
-          <section class="card">
-            <div class="card-head">
-              <h2>Активность</h2>
-            </div>
-            <ul class="activity" id="activity"></ul>
-          </section>
+              <div class="reactions" id="reactions"></div>
 
-          <section class="card">
+              <div class="controls">
+                <button class="btn icon" id="btn-pause" title="Пауза / продолжить">⏸</button>
+                <button class="btn icon" id="btn-skip" title="Пропустить (голосование)">⏭</button>
+                <button class="btn ghost" id="btn-sync" title="Подогнать позицию">Синхронизировать</button>
+                <button class="btn ghost" id="btn-unmute" title="Включить звук">Включить звук</button>
+                <div class="source-switch" id="source-switch">
+                  <button data-source="browser" class="active">Браузер</button>
+                  <button data-source="discord">Discord</button>
+                </div>
+              </div>
+
+              <form id="add-form" class="add-form">
+                <input
+                  id="add-input"
+                  placeholder="Ссылка на YouTube или название трека"
+                  maxlength="500"
+                  autocomplete="off"
+                />
+                <button class="btn primary" type="submit" id="add-button">Добавить</button>
+              </form>
+              <div class="chips" id="chips">
+                <button class="chip" data-example="lofi hip hop radio">Lo-fi</button>
+                <button class="chip" data-example="phonk mix">Phonk</button>
+                <button class="chip" data-example="rus rap 2024">Русский рэп</button>
+                <button class="chip surprise" id="btn-surprise" title="Случайный трек">Удиви меня</button>
+              </div>
+            </section>
+
+            <aside class="side">
+              <section class="card">
+                <div class="card-head">
+                  <h2>Очередь <span class="count" id="queue-count">0</span></h2>
+                  <button class="link" id="btn-clear">Очистить</button>
+                </div>
+                <ul class="queue" id="queue"></ul>
+                <p class="empty muted" id="queue-empty">Пока пусто. Добавьте трек выше.</p>
+              </section>
+
+              <section class="card">
+                <div class="card-head">
+                  <h2>Топ DJ</h2>
+                  <span class="card-tag">RANK</span>
+                </div>
+                <ol class="leaderboard" id="leaderboard"></ol>
+                <p class="empty muted" id="leaderboard-empty">Добавьте треки — и попадёте в топ.</p>
+              </section>
+
+              <section class="card">
+                <div class="card-head">
+                  <h2>Недавно играли</h2>
+                  <span class="card-tag">LOG</span>
+                </div>
+                <ul class="history" id="history"></ul>
+                <p class="empty muted" id="history-empty">История пуста.</p>
+              </section>
+            </aside>
+          </main>
+        </section>
+
+        <!-- ---------------------------------------------------------- чат -->
+        <section class="tab-panel" data-panel="chat" hidden>
+          <div class="chat-layout">
+            <section class="card chat-card">
+              <div class="card-head">
+                <h2>Чат канала</h2>
+                <span class="card-tag" id="chat-count">0 сообщений</span>
+              </div>
+              <div class="chat-log" id="chat-log"></div>
+              <p class="empty muted" id="chat-empty">Тишина. Напишите первым.</p>
+              <form id="chat-form" class="chat-form">
+                <input
+                  id="chat-input"
+                  maxlength="500"
+                  placeholder="Написать в чат…"
+                  autocomplete="off"
+                />
+                <button class="btn primary" type="submit" id="chat-send">Отправить</button>
+              </form>
+            </section>
+
+            <aside class="side">
+              <section class="card">
+                <div class="card-head">
+                  <h2>В сети <span class="count" id="chat-online-count">0</span></h2>
+                </div>
+                <div class="member-list" id="chat-online-list"></div>
+              </section>
+              <section class="card">
+                <div class="card-head">
+                  <h2>Пульс канала</h2>
+                  <span class="card-tag">LIVE</span>
+                </div>
+                <ul class="activity" id="chat-activity"></ul>
+              </section>
+            </aside>
+          </div>
+        </section>
+
+        <!-- -------------------------------------------------------- люди -->
+        <section class="tab-panel" data-panel="people" hidden>
+          <section class="card people-card">
             <div class="card-head">
-              <h2>Discord</h2>
+              <h2>Участники <span class="count" id="members-count">0</span></h2>
+              <input class="search" id="members-search" placeholder="Поиск по имени…" maxlength="30" />
             </div>
-            <div id="discord-panel" class="discord-panel"></div>
+            <div class="members-grid" id="members-grid"></div>
+            <p class="empty muted" id="members-empty">Пока никого нет.</p>
           </section>
-        </aside>
-      </main>
+        </section>
+
+        <!-- ------------------------------------------------------ события -->
+        <section class="tab-panel" data-panel="events" hidden>
+          <div class="events-layout">
+            <section class="card">
+              <div class="card-head">
+                <h2>Афиша</h2>
+                <span class="card-tag">EVENTS</span>
+              </div>
+              <ul class="events-list" id="events-list"></ul>
+              <p class="empty muted" id="events-empty">Событий пока нет.</p>
+
+              <div class="admin-only" id="event-admin" hidden>
+                <form id="event-form" class="stack-form">
+                  <h3>Новое событие</h3>
+                  <input id="event-title" maxlength="80" placeholder="Название (например, Кино-вечер)" />
+                  <div class="form-row">
+                    <input id="event-at" type="datetime-local" />
+                    <input id="event-place" maxlength="60" placeholder="Где (Discord / канал)" />
+                  </div>
+                  <textarea id="event-note" maxlength="300" rows="2" placeholder="Описание (необязательно)"></textarea>
+                  <button class="btn primary" type="submit" id="event-create">Добавить событие</button>
+                </form>
+              </div>
+            </section>
+
+            <section class="card">
+              <div class="card-head">
+                <h2>Голосования</h2>
+                <span class="card-tag">VOTE</span>
+              </div>
+              <div class="polls-list" id="polls-list"></div>
+              <p class="empty muted" id="polls-empty">Голосований пока нет.</p>
+
+              <div class="admin-only" id="poll-admin" hidden>
+                <form id="poll-form" class="stack-form">
+                  <h3>Новое голосование</h3>
+                  <input id="poll-question" maxlength="120" placeholder="Вопрос (например, что слушаем в пятницу?)" />
+                  <textarea
+                    id="poll-options"
+                    rows="3"
+                    placeholder="Варианты — по одному в строке"
+                  ></textarea>
+                  <label class="check-row">
+                    <input id="poll-multiple" type="checkbox" />
+                    <span>Можно выбрать несколько вариантов</span>
+                  </label>
+                  <button class="btn primary" type="submit" id="poll-create">Запустить голосование</button>
+                </form>
+              </div>
+            </section>
+          </div>
+        </section>
+      </div>
     </div>
 
     <div id="toast" class="toast" hidden></div>
@@ -213,25 +348,25 @@
         <svg viewBox="0 0 100 100" aria-hidden="true">
           <defs>
             <radialGradient id="guideGlow" cx="50%" cy="42%" r="62%">
-              <stop offset="0%" stop-color="#ddd6fe" />
-              <stop offset="45%" stop-color="#a78bfa" />
-              <stop offset="100%" stop-color="#6d28d9" />
+              <stop offset="0%" stop-color="#bdeeff" />
+              <stop offset="45%" stop-color="#45d6f5" />
+              <stop offset="100%" stop-color="#0e6f8a" />
             </radialGradient>
           </defs>
           <ellipse cx="50" cy="90" rx="20" ry="4.5" fill="rgba(0,0,0,0.4)" />
           <circle cx="50" cy="52" r="34" fill="url(#guideGlow)" />
           <circle cx="50" cy="52" r="34" fill="none" stroke="rgba(255,255,255,0.35)" stroke-width="1.5" />
-          <line x1="50" y1="19" x2="50" y2="11" stroke="#c4b5fd" stroke-width="3" stroke-linecap="round" />
-          <circle cx="50" cy="8" r="4.2" fill="#22d3ee" class="guide-antenna" />
+          <line x1="50" y1="19" x2="50" y2="11" stroke="#9be9ff" stroke-width="3" stroke-linecap="round" />
+          <circle cx="50" cy="8" r="4.2" fill="#ff8a3d" class="guide-antenna" />
           <g class="guide-eyes">
-            <ellipse cx="39" cy="50" rx="5" ry="6.4" fill="#0a0a12" />
-            <ellipse cx="61" cy="50" rx="5" ry="6.4" fill="#0a0a12" />
+            <ellipse cx="39" cy="50" rx="5" ry="6.4" fill="#04161c" />
+            <ellipse cx="61" cy="50" rx="5" ry="6.4" fill="#04161c" />
             <circle cx="40.6" cy="47.6" r="1.7" fill="#fff" />
             <circle cx="62.6" cy="47.6" r="1.7" fill="#fff" />
           </g>
-          <ellipse cx="30" cy="60" rx="4.2" ry="2.6" fill="rgba(244,114,182,0.6)" />
-          <ellipse cx="70" cy="60" rx="4.2" ry="2.6" fill="rgba(244,182,182,0.6)" />
-          <path d="M43 63 Q50 69.5 57 63" stroke="#0a0a12" stroke-width="2.6" fill="none" stroke-linecap="round" />
+          <ellipse cx="30" cy="60" rx="4.2" ry="2.6" fill="rgba(69,214,245,0.6)" />
+          <ellipse cx="70" cy="60" rx="4.2" ry="2.6" fill="rgba(69,214,245,0.6)" />
+          <path d="M43 63 Q50 69.5 57 63" stroke="#04161c" stroke-width="2.6" fill="none" stroke-linecap="round" />
         </svg>
       </button>
     </div>
@@ -261,7 +396,7 @@
             <h3>Как слушать вместе</h3>
             <ol class="about-steps">
               <li><b>Войдите</b> — введите имя и выберите цвет.</li>
-              <li><b>Включите звук</b> — кнопка «🔈 Включить звук» в плеере.</li>
+              <li><b>Включите звук</b> — кнопка «Включить звук» в плеере.</li>
               <li><b>Добавьте трек</b> — ссылка на YouTube или название.</li>
               <li><b>Слушайте синхронно</b> — у всех играет одно и то же.</li>
             </ol>
@@ -275,12 +410,12 @@
           <section class="about-section">
             <h3>Возможности портала</h3>
             <div class="about-features">
-              <div class="about-feature"><span>🎵</span> Общая очередь и синхронный плеер</div>
-              <div class="about-feature"><span>🏆</span> Топ DJ — кто добавил больше треков</div>
-              <div class="about-feature"><span>😍</span> Реакции на текущий трек</div>
-              <div class="about-feature"><span>👤</span> Профили участников и роли</div>
-              <div class="about-feature"><span>🎧</span> Трансляция в голосовой канал Discord</div>
-              <div class="about-feature"><span>🤖</span> Гид Астра всегда подскажет</div>
+              <div class="about-feature"><span>◈</span> Общая очередь и синхронный плеер</div>
+              <div class="about-feature"><span>◈</span> Чат канала в реальном времени</div>
+              <div class="about-feature"><span>◈</span> Афиша событий с обратным отсчётом</div>
+              <div class="about-feature"><span>◈</span> Голосования за что угодно</div>
+              <div class="about-feature"><span>◈</span> Каталог участников и роли</div>
+              <div class="about-feature"><span>◈</span> Топ DJ, реакции и достижения</div>
             </div>
           </section>
 
@@ -320,9 +455,9 @@
           <section class="admin-section">
             <h3>Модерация</h3>
             <div class="admin-actions">
-              <button class="btn ghost" id="admin-skip">⏭ Пропустить трек</button>
-              <button class="btn ghost" id="admin-pause">⏸ Пауза / играть</button>
-              <button class="btn danger" id="admin-clear">🗑 Очистить очередь</button>
+              <button class="btn ghost" id="admin-skip">Пропустить трек</button>
+              <button class="btn ghost" id="admin-pause">Пауза / играть</button>
+              <button class="btn danger" id="admin-clear">Очистить очередь</button>
             </div>
           </section>
 
@@ -345,6 +480,6 @@
 
     <script src="https://www.youtube.com/iframe_api"></script>
     <script src="/socket.io/socket.io.js"></script>
-    <script src="app.js?v=4"></script>
+    <script src="app.js?v=6"></script>
   </body>
 </html>

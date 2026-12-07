@@ -9,6 +9,7 @@ import { Server } from 'socket.io';
 import { JsonStore } from './db.js';
 import { Accounts, ROLE_LABEL } from './auth.js';
 import { Radio } from './store.js';
+import { Community } from './community.js';
 import { resolveTrack } from './resolver.js';
 import { DiscordBot } from './discord.js';
 
@@ -47,11 +48,15 @@ const SERVER_STARTED_AT = Date.now();
 const store = new JsonStore(path.join(DATA_DIR, 'state.json'), {
   users: {},
   radio: {},
+  community: {},
 });
 const accounts = new Accounts(store, { adminPassword: ADMIN_PASSWORD });
 
 const radio = new Radio();
 radio.restore(store.data.radio || {});
+
+const community = new Community();
+community.restore(store.data.community || {});
 
 const bot = new DiscordBot(radio, {
   token: process.env.DISCORD_TOKEN || '',
@@ -62,6 +67,7 @@ const bot = new DiscordBot(radio, {
 
 function persist() {
   store.data.radio = radio.serialize();
+  store.data.community = community.serialize();
   store.save();
 }
 
@@ -98,11 +104,26 @@ function onlineList() {
   return [...seen.values()];
 }
 
+function membersList() {
+  const onlineIds = new Set(onlineList().map((user) => user.id));
+  return accounts
+    .list()
+    .filter((user) => !user.banned)
+    .slice(0, 300)
+    .map((user) => ({
+      ...publicUser(user),
+      online: onlineIds.has(user.id),
+      lastSeenAt: user.lastSeenAt || null,
+    }));
+}
+
 function statePayload(socket) {
   const me = socket ? userFrom(socket) : null;
   return {
     ...radio.snapshot(),
     users: onlineList(),
+    members: membersList(),
+    community: community.snapshot(),
     me: me ? publicUser(me) : null,
     portal: PORTAL,
     leaderboard: accounts.leaderboard(),
@@ -325,6 +346,93 @@ io.on('connection', (socket) => {
     });
   });
 
+  // ------------------------------------------------- общественная жизнь
+  // Чат, афиша и голосования — общие для канала, а не только для музыки.
+
+  socket.on('chat-send', (payload = {}, ack) => {
+    const user = userFrom(socket);
+    if (!user) return ack?.({ ok: false, error: 'Сначала войдите в комнату' });
+    try {
+      const message = community.addMessage(user, payload.text);
+      broadcast();
+      ack?.({ ok: true, message });
+    } catch (error) {
+      ack?.({ ok: false, error: error.message });
+    }
+  });
+
+  socket.on('event-add', (payload = {}, ack) => {
+    const user = userFrom(socket);
+    if (!isModerator(user)) {
+      return ack?.({ ok: false, error: 'Создавать события может администратор' });
+    }
+    try {
+      const event = community.addEvent(user, payload);
+      radio.log(`${user.name} добавил событие «${event.title}»`, 'admin');
+      broadcast();
+      ack?.({ ok: true, event });
+    } catch (error) {
+      ack?.({ ok: false, error: error.message });
+    }
+  });
+
+  socket.on('event-remove', (id, ack) => {
+    const user = userFrom(socket);
+    if (!isModerator(user)) return ack?.({ ok: false, error: 'Нет прав' });
+    const ok = community.removeEvent(String(id || ''));
+    if (ok) {
+      radio.log(`${user.name} удалил событие`, 'admin');
+      broadcast();
+    }
+    ack?.({ ok });
+  });
+
+  socket.on('poll-create', (payload = {}, ack) => {
+    const user = userFrom(socket);
+    if (!isModerator(user)) {
+      return ack?.({ ok: false, error: 'Создавать голосования может администратор' });
+    }
+    try {
+      const poll = community.createPoll(user, payload);
+      radio.log(`${user.name} запустил голосование «${poll.question}»`, 'admin');
+      broadcast();
+      ack?.({ ok: true, poll });
+    } catch (error) {
+      ack?.({ ok: false, error: error.message });
+    }
+  });
+
+  socket.on('poll-vote', (payload = {}, ack) => {
+    const user = userFrom(socket);
+    if (!user) return ack?.({ ok: false, error: 'Сначала войдите в комнату' });
+    try {
+      community.vote(user.id, String(payload.pollId || ''), String(payload.optionId || ''));
+      broadcast();
+      ack?.({ ok: true });
+    } catch (error) {
+      ack?.({ ok: false, error: error.message });
+    }
+  });
+
+  socket.on('poll-close', (id, ack) => {
+    const user = userFrom(socket);
+    if (!isModerator(user)) return ack?.({ ok: false, error: 'Нет прав' });
+    const ok = community.closePoll(String(id || ''));
+    if (ok) {
+      radio.log(`${user.name} закрыл голосование`, 'admin');
+      broadcast();
+    }
+    ack?.({ ok });
+  });
+
+  socket.on('poll-remove', (id, ack) => {
+    const user = userFrom(socket);
+    if (!isModerator(user)) return ack?.({ ok: false, error: 'Нет прав' });
+    const ok = community.removePoll(String(id || ''));
+    if (ok) broadcast();
+    ack?.({ ok });
+  });
+
   // ------------------------------------------------------------- админка
 
   socket.on('admin:claim', (payload = {}, ack) => {
@@ -443,6 +551,8 @@ app.get('/api/state', (_req, res) => {
   res.json({
     ...radio.snapshot(),
     users: onlineList(),
+    members: membersList(),
+    community: community.snapshot(),
     portal: PORTAL,
     leaderboard: accounts.leaderboard(),
     stats: {
