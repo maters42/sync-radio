@@ -1,5 +1,17 @@
 import { spawn } from 'node:child_process';
 
+// yt-dlp: путь к бинарнику можно переопределить (например, на VPS).
+const YTDLP_BIN = process.env.YTDLP_PATH || 'yt-dlp';
+// cookies.txt от залогиненного (лучше одноразового) Google-аккаунта — самый
+// надёжный бесплатный способ обойти «Sign in to confirm you're not a bot»
+// на IP дата-центров. Формат Netscape, см. README.
+const YTDLP_COOKIES = process.env.YTDLP_COOKIES || '';
+// Прокси (http://user:pass@host:port) — если есть резидентный/платный.
+const YTDLP_PROXY = process.env.YTDLP_PROXY || '';
+// Порядок клиентов. tv/web_safari/web_embedded на серверных IP отдают аудио
+// заметно чаще, чем web. Можно переопределить через YTDLP_CLIENTS.
+const YTDLP_CLIENTS = process.env.YTDLP_CLIENTS || 'tv,web_safari,web_embedded,android,ios';
+
 /** Проверяет, доступен ли yt-dlp в PATH (кэширует результат). */
 let ytdlpAvailable = null;
 
@@ -7,7 +19,7 @@ function hasYtDlp() {
   if (ytdlpAvailable !== null) return ytdlpAvailable;
   return new Promise((resolve) => {
     try {
-      const child = spawn('yt-dlp', ['--version'], { stdio: 'ignore' });
+      const child = spawn(YTDLP_BIN, ['--version'], { stdio: 'ignore' });
       child.on('error', () => {
         ytdlpAvailable = false;
         resolve(false);
@@ -25,25 +37,50 @@ function hasYtDlp() {
 
 /** Аудиопоток через yt-dlp (надёжнее при защите YouTube). */
 function ytdlpStream(url) {
-  const child = spawn(
-    'yt-dlp',
-    [
-      '-f',
-      'bestaudio/best',
-      '-o',
-      '-',
-      '--no-playlist',
-      '--quiet',
-      '--no-warnings',
-      // На серверных IP YouTube часто отдаёт пустоту клиенту web — просим
-      // альтернативные клиенты, они реже попадают под «confirm you're not a bot».
-      '--extractor-args',
-      'youtube:player_client=android,web_safari,tv',
-      url,
-    ],
-    { stdio: ['ignore', 'pipe', 'ignore'] },
-  );
-  return child.stdout;
+  const args = [
+    '-f',
+    'bestaudio/best',
+    '-o',
+    '-',
+    '--no-playlist',
+    '--quiet',
+    '--no-warnings',
+    '--no-progress',
+    '--retries',
+    '3',
+    '--fragment-retries',
+    '3',
+    '--socket-timeout',
+    '15',
+    '--extractor-args',
+    `youtube:player_client=${YTDLP_CLIENTS}`,
+  ];
+  if (YTDLP_COOKIES) args.push('--cookies', YTDLP_COOKIES);
+  if (YTDLP_PROXY) args.push('--proxy', YTDLP_PROXY);
+  args.push(url);
+
+  const child = spawn(YTDLP_BIN, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+
+  // Копим stderr, чтобы показать реальную причину вместо немого обрыва.
+  let stderr = '';
+  child.stderr.setEncoding('utf8');
+  child.stderr.on('data', (chunk) => {
+    if (stderr.length < 4000) stderr += chunk;
+  });
+  child.on('error', (error) => {
+    console.error('[discord] yt-dlp spawn:', error.message);
+  });
+  child.on('close', (code) => {
+    if (code && code !== 0 && stderr.trim()) {
+      const tail = stderr.trim().split('\n').slice(-4).join(' | ');
+      console.error(`[discord] yt-dlp exit ${code}: ${tail}`);
+    }
+  });
+
+  const stream = child.stdout;
+  // Даёт обработчику ошибок доступ к последней строке stderr.
+  stream.ytdlpError = () => stderr.trim().split('\n').slice(-3).join(' | ');
+  return stream;
 }
 
 /**
@@ -53,10 +90,10 @@ function ytdlpStream(url) {
 function humanizePlayError(message) {
   const text = String(message || '');
   if (/Could not prepare player|Could not play|player script|n-sig|signature/i.test(text)) {
-    return 'YouTube заблокировал сервер (IP дата-центра). Слушайте в режиме «🎵 Браузер» или запустите бота на своём ПК.';
+    return 'YouTube заблокировал сервер (IP дата-центра). Добавьте cookies (YTDLP_COOKIES) или слушайте в режиме «🎵 Браузер».';
   }
   if (/Sign in to confirm|not a bot|confirm your age|429|Too Many Requests/i.test(text)) {
-    return 'YouTube требует вход/капчу для серверного IP. Слушайте в режиме «🎵 Браузер».';
+    return 'YouTube требует вход/капчу для серверного IP. Добавьте cookies в YTDLP_COOKIES (см. README) или слушайте в режиме «🎵 Браузер».';
   }
   if (/Video unavailable|Private video|removed/i.test(text)) {
     return 'Видео недоступно (удалено или закрытое).';
@@ -416,7 +453,9 @@ export class DiscordBot {
       stream.on('error', (error) => {
         // При пропуске трека поток обрывается намеренно — это не ошибка.
         if (this._stopping || /Premature close|aborted/i.test(error.message)) return;
-        console.error('[discord] stream:', error.message);
+        const detail =
+          typeof stream.ytdlpError === 'function' ? stream.ytdlpError() : '';
+        console.error('[discord] stream:', error.message, detail ? `| yt-dlp: ${detail}` : '');
       });
 
       // Пробуем отдать opus напрямую, иначе перекодируем PCM через ffmpeg.
