@@ -26,6 +26,8 @@ export class Radio extends EventEmitter {
       channel: null,
       error: null,
     };
+    // Общая статистика комнаты для портала.
+    this.stats = { played: 0 };
     this._timer = null;
     this._listeners = 0;
   }
@@ -53,6 +55,7 @@ export class Radio extends EventEmitter {
       activity: this.activity,
       source: this.source,
       discord: this.discord,
+      stats: this.stats,
       serverTime: Date.now(),
     };
   }
@@ -76,6 +79,7 @@ export class Radio extends EventEmitter {
       queue: this.queue,
       history: this.history.slice(0, 30),
       source: this.source,
+      stats: this.stats,
     };
   }
 
@@ -88,6 +92,9 @@ export class Radio extends EventEmitter {
     }
     if (Array.isArray(data.history)) {
       this.history = data.history.slice(0, MAX_HISTORY);
+    }
+    if (data.stats && Number.isFinite(data.stats.played)) {
+      this.stats.played = Math.max(0, Math.floor(data.stats.played));
     }
     this.source = 'browser';
     if (this.queue.length) this._advance();
@@ -279,6 +286,7 @@ export class Radio extends EventEmitter {
     this._clearTimer();
 
     if (this.current) {
+      this.stats.played += 1;
       this._schedule();
       this.emit('play', this.current);
     } else {

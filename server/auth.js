@@ -62,6 +62,7 @@ export class Accounts {
       color: color || '#8b5cf6',
       role: 'user',
       banned: false,
+      tracksAdded: 0,
       createdAt: Date.now(),
       lastSeenAt: Date.now(),
     };
@@ -122,5 +123,28 @@ export class Accounts {
   /** Список всех известных аккаунтов, свежие — первыми. */
   list() {
     return Object.values(this.users).sort((a, b) => (b.lastSeenAt || 0) - (a.lastSeenAt || 0));
+  }
+
+  /** Засчитать пользователю добавленный трек (для топа DJ). */
+  addTrack(clientId) {
+    const user = this.users[clientId];
+    if (!user) return;
+    user.tracksAdded = (user.tracksAdded || 0) + 1;
+    this.store.save();
+  }
+
+  /** Топ DJ по числу добавленных треков. */
+  leaderboard(limit = 8) {
+    return Object.values(this.users)
+      .filter((user) => (user.tracksAdded || 0) > 0)
+      .sort((a, b) => (b.tracksAdded || 0) - (a.tracksAdded || 0))
+      .slice(0, limit)
+      .map((user) => ({
+        id: user.id,
+        name: user.name,
+        color: user.color,
+        role: user.role,
+        tracksAdded: user.tracksAdded || 0,
+      }));
   }
 }

@@ -13,6 +13,33 @@ const COLORS = [
 
 const STORAGE_KEY = 'sync-radio-profile';
 const CLIENT_KEY = 'sync-radio-client';
+const GUIDE_KEY = 'sync-radio-guide';
+
+const REACTIONS = ['❤️', '🔥', '😂', '💀', '🎉', '👏'];
+
+const SURPRISE_QUERIES = [
+  'lofi hip hop radio',
+  'phonk mix 2024',
+  'russian rap hits',
+  'synthwave mix',
+  'chill jazz cafe',
+  '90s eurodance hits',
+  'indie rock playlist',
+  'deep house mix',
+  'epic cinematic music',
+  'acoustic covers',
+];
+
+const GUIDE_TIPS = [
+  'Я Астра, ваш гид по порталу. Жми на меня — расскажу, что тут к чему ✨',
+  'Совет: трек можно добавить ссылкой на YouTube или просто названием.',
+  'Реакции под плеером летят у всех сразу — попробуй ❤️',
+  'Кнопка «🎲 Удиви меня» подкинет случайный трек под настроение.',
+  'Кликни на аватар любого участника — увидишь его профиль и достижения.',
+  'Кто добавил больше всех треков, попадает в «🏆 Топ DJ».',
+  'Звук у всех синхронный: даже если кто-то зашёл позже, он догонит позицию.',
+  'Пауза и пропуск — для админов, обычные слушатели пропускают голосованием.',
+];
 
 const $ = (id) => document.getElementById(id);
 
@@ -34,6 +61,10 @@ const state = {
   adminUsers: [],
   adminCanManage: false,
   adminNetwork: [],
+  guideText: '',
+  guideTipIndex: 0,
+  guideMinimized: false,
+  profileUser: null,
 };
 
 // ------------------------------------------------------------------ профиль
@@ -170,6 +201,7 @@ function connect(password = '') {
     $('app').hidden = false;
     state.joining = false;
     renderMe();
+    showGuide();
   });
 
   socket.on('connect_error', (error) => {
@@ -196,6 +228,10 @@ function connect(password = '') {
     syncPlayer();
   });
 
+  socket.on('reaction', (payload) => {
+    spawnReaction(payload);
+  });
+
   socket.on('you', (me) => {
     state.me = me;
     renderMe();
@@ -205,6 +241,7 @@ function connect(password = '') {
   socket.on('banned', (message) => {
     state.socket?.disconnect();
     $('app').hidden = true;
+    $('guide').hidden = true;
     $('join-screen').hidden = false;
     showJoinError(message || 'Вы заблокированы в этой комнате');
   });
@@ -212,6 +249,7 @@ function connect(password = '') {
   socket.on('kicked', (message) => {
     state.socket?.disconnect();
     $('app').hidden = true;
+    $('guide').hidden = true;
     $('join-screen').hidden = false;
     showJoinError(message || 'Вас исключили из комнаты');
   });
@@ -281,12 +319,18 @@ function render() {
   const users = data.users || [];
   $('listeners-badge').textContent = `${users.length} ${plural(users.length, 'слушатель', 'слушателя', 'слушателей')}`;
 
+  renderPortal(data);
+  renderHero(data);
+  renderOnline(data);
   renderDiscordBadge(data);
   renderNowPlaying(data);
   renderQueue(data);
+  renderLeaderboard(data);
+  renderHistory(data);
   renderActivity(data);
   renderSource(data);
   renderDiscordPanel(data);
+  updateGuide(data);
 }
 
 function plural(n, one, few, many) {
@@ -295,6 +339,393 @@ function plural(n, one, few, many) {
   if (mod10 === 1 && mod100 !== 11) return one;
   if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return few;
   return many;
+}
+
+// ------------------------------------------------------------------- портал
+
+function formatUptime(seconds) {
+  const s = Math.max(0, Math.floor(Number(seconds) || 0));
+  const d = Math.floor(s / 86400);
+  const h = Math.floor((s % 86400) / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  if (d) return `${d}д ${h}ч`;
+  if (h) return `${h}ч ${m}м`;
+  return `${m}м`;
+}
+
+function roleLabel(user) {
+  if (user.role === 'owner') return 'Владелец';
+  if (user.role === 'admin') return 'Админ';
+  return 'Слушатель';
+}
+
+function renderPortal(data) {
+  const portal = data.portal || {};
+  const name = portal.name || 'Sync Radio';
+  document.title = `${name} — портал Discord-сервера`;
+  $('brand-name').textContent = name;
+  $('hero-name').textContent = name;
+  $('hero-tagline').textContent = portal.tagline || '';
+  $('about-title').textContent = `О сервере «${name}»`;
+  $('about-tagline').textContent = portal.tagline || '';
+
+  const invite = portal.invite || '';
+  for (const id of ['hero-invite', 'about-invite']) {
+    const el = $(id);
+    if (invite) {
+      el.href = invite;
+      el.hidden = false;
+    } else {
+      el.hidden = true;
+    }
+  }
+}
+
+function statEl(icon, value, label) {
+  const div = document.createElement('div');
+  div.className = 'stat';
+  const ico = document.createElement('span');
+  ico.className = 'stat-ico';
+  ico.textContent = icon;
+  const b = document.createElement('b');
+  b.textContent = String(value);
+  const l = document.createElement('span');
+  l.textContent = label;
+  div.append(ico, b, l);
+  return div;
+}
+
+function renderHero(data) {
+  const users = data.users || [];
+  const stats = data.stats || {};
+  const box = $('hero-stats');
+  box.innerHTML = '';
+  box.append(
+    statEl('🟢', users.length, plural(users.length, 'онлайн', 'онлайн', 'онлайн')),
+    statEl('🎵', stats.played || 0, 'треков сыграно'),
+    statEl('📀', (data.queue || []).length, 'в очереди'),
+    statEl('🕐', formatUptime(stats.uptime), 'в эфире'),
+  );
+}
+
+function renderOnline(data) {
+  const users = data.users || [];
+  const box = $('online-avatars');
+  const roleIcon = { owner: '👑', admin: '🛡' };
+  box.innerHTML = '';
+  $('hero-online-count').textContent = String(users.length);
+  $('online-empty').hidden = users.length > 0;
+
+  for (const user of users) {
+    const av = document.createElement('button');
+    av.type = 'button';
+    av.className = 'mini-avatar';
+    av.style.background = user.color || '#8b5cf6';
+    av.textContent = initials(user.name);
+    av.title = `${user.name} · ${roleLabel(user)}`;
+    if (roleIcon[user.role]) {
+      const badge = document.createElement('span');
+      badge.className = 'mini-role';
+      badge.textContent = roleIcon[user.role];
+      av.appendChild(badge);
+    }
+    av.addEventListener('click', () => openProfile(user, true));
+    box.appendChild(av);
+  }
+}
+
+function renderLeaderboard(data) {
+  const list = $('leaderboard');
+  const items = data.leaderboard || [];
+  $('leaderboard-empty').hidden = items.length > 0;
+  list.innerHTML = '';
+  const medals = ['🥇', '🥈', '🥉'];
+
+  items.forEach((user, index) => {
+    const li = document.createElement('li');
+
+    const rank = document.createElement('span');
+    rank.className = 'lb-rank';
+    rank.textContent = medals[index] || String(index + 1);
+
+    const av = document.createElement('span');
+    av.className = 'lb-avatar';
+    av.style.background = user.color || '#8b5cf6';
+    av.textContent = initials(user.name);
+
+    const name = document.createElement('span');
+    name.className = 'lb-name';
+    name.textContent = user.name;
+
+    const score = document.createElement('span');
+    score.className = 'lb-score';
+    score.textContent = `${user.tracksAdded} 🎵`;
+
+    li.append(rank, av, name, score);
+    li.addEventListener('click', () => openProfile(user, false));
+    list.appendChild(li);
+  });
+}
+
+function renderHistory(data) {
+  const list = $('history');
+  const items = (data.history || []).slice(0, 8);
+  $('history-empty').hidden = items.length > 0;
+  list.innerHTML = '';
+
+  for (const track of items) {
+    const li = document.createElement('li');
+    const img = document.createElement('img');
+    img.src = track.thumbnail;
+    img.alt = '';
+    img.loading = 'lazy';
+    const title = document.createElement('span');
+    title.className = 'h-title';
+    title.textContent = track.title;
+    li.append(img, title);
+    list.appendChild(li);
+  }
+}
+
+// -------------------------------------------------------------- реакции
+
+function buildReactions() {
+  const box = $('reactions');
+  box.innerHTML = '';
+  for (const emoji of REACTIONS) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'react-btn';
+    btn.textContent = emoji;
+    btn.title = 'Отправить реакцию — её увидят все';
+    btn.addEventListener('click', () => state.socket?.emit('react', { emoji }));
+    box.appendChild(btn);
+  }
+}
+
+function spawnReaction({ emoji, name, color }) {
+  const layer = $('reaction-layer');
+  if (!layer) return;
+  const el = document.createElement('div');
+  el.className = 'floating-reaction';
+  el.style.left = `${8 + Math.random() * 82}%`;
+  el.textContent = emoji;
+  if (name) {
+    const label = document.createElement('span');
+    label.className = 'fr-name';
+    label.textContent = name;
+    label.style.color = color || '#fff';
+    el.appendChild(label);
+  }
+  layer.appendChild(el);
+  setTimeout(() => el.remove(), 3200);
+}
+
+// ---------------------------------------------------------------- гид Астра
+
+function loadGuidePrefs() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(GUIDE_KEY) || 'null');
+    if (saved && typeof saved.minimized === 'boolean') state.guideMinimized = saved.minimized;
+  } catch {
+    /* ignore */
+  }
+}
+
+function saveGuidePrefs() {
+  try {
+    localStorage.setItem(GUIDE_KEY, JSON.stringify({ minimized: state.guideMinimized }));
+  } catch {
+    /* ignore */
+  }
+}
+
+function showGuide() {
+  const guide = $('guide');
+  guide.hidden = false;
+  guide.classList.toggle('minimized', state.guideMinimized);
+}
+
+function toggleGuide() {
+  state.guideMinimized = !state.guideMinimized;
+  $('guide').classList.toggle('minimized', state.guideMinimized);
+  saveGuidePrefs();
+  if (!state.guideMinimized && state.server) updateGuide(state.server);
+}
+
+function guideContent(data) {
+  const d = data.discord || {};
+  const users = data.users || [];
+
+  if (state.muted && data.source === 'browser' && data.current) {
+    return {
+      text: 'Я тебя не слышу 🎧 Нажми «Включить звук» — и музыка зазвучит у тебя в браузере.',
+      actions: [{ label: '🔈 Включить звук', run: unmute }],
+    };
+  }
+  if (!data.current && !(data.queue || []).length) {
+    return {
+      text: 'Комната пока тихая. Кинь ссылку на YouTube или жми «Удиви меня» — и начнём 🎶',
+      actions: [
+        { label: '🎲 Удиви меня', run: surprise },
+        { label: '✏️ Добавить трек', run: () => $('add-input').focus() },
+      ],
+    };
+  }
+  if (d.status === 'error') {
+    return {
+      text: 'Discord-бот приуныл, но это не беда: музыка отлично играет прямо в браузере 🔊',
+      actions: [{ label: 'ℹ️ Подробнее', run: openAbout }],
+    };
+  }
+  if (data.source === 'discord' && d.status === 'connected') {
+    return {
+      text: 'Звук идёт из голосового канала Discord 🎧 Пауза и пропуск работают.',
+      actions: [],
+    };
+  }
+  if (users.length >= 2) {
+    return {
+      text: `Нас уже ${users.length}! Отличная компания — добавь трек в общий котёл 🎉`,
+      actions: [],
+    };
+  }
+  return {
+    text: GUIDE_TIPS[state.guideTipIndex % GUIDE_TIPS.length],
+    actions: [],
+  };
+}
+
+function updateGuide(data) {
+  const guide = $('guide');
+  if (!guide || guide.hidden) return;
+  const { text, actions } = guideContent(data);
+  if (text === state.guideText) return;
+  state.guideText = text;
+  $('guide-text').textContent = text;
+  const box = $('guide-actions');
+  box.innerHTML = '';
+  for (const action of actions) {
+    const btn = document.createElement('button');
+    btn.className = 'btn ghost';
+    btn.textContent = action.label;
+    btn.addEventListener('click', () => action.run());
+    box.appendChild(btn);
+  }
+}
+
+// ------------------------------------------------------------- профиль
+
+function badgesFor(user) {
+  const list = [];
+  if (user.role === 'owner') list.push('👑 Владелец');
+  if (user.role === 'admin') list.push('🛡 Админ');
+  const added = user.tracksAdded || 0;
+  if (added >= 1) list.push('🎧 Первый трек');
+  if (added >= 10) list.push('🔥 DJ');
+  if (added >= 50) list.push('💿 Легенда');
+  if (!list.length) list.push('🌱 Новичок');
+  return list;
+}
+
+function profileStat(value, label) {
+  const div = document.createElement('div');
+  div.className = 'profile-stat';
+  const b = document.createElement('b');
+  b.textContent = String(value);
+  const span = document.createElement('span');
+  span.textContent = label;
+  div.append(b, span);
+  return div;
+}
+
+function openProfile(user, online) {
+  if (!user) return;
+  state.profileUser = user;
+  const body = $('profile-body');
+  body.innerHTML = '';
+
+  const head = document.createElement('div');
+  head.className = 'profile-head';
+  const avatar = document.createElement('div');
+  avatar.className = 'profile-avatar';
+  avatar.style.background = user.color || '#8b5cf6';
+  avatar.textContent = initials(user.name);
+  const info = document.createElement('div');
+  const name = document.createElement('div');
+  name.className = 'profile-name';
+  name.textContent = user.name;
+  const sub = document.createElement('div');
+  sub.className = 'profile-sub';
+  sub.textContent = `${roleLabel(user)}${online ? ' · в сети' : ''}`;
+  info.append(name, sub);
+  head.append(avatar, info);
+
+  const badges = badgesFor(user);
+
+  const stats = document.createElement('div');
+  stats.className = 'profile-stats';
+  stats.append(
+    profileStat(user.tracksAdded || 0, 'треков добавлено'),
+    profileStat(badges.length, 'достижений'),
+  );
+
+  const badgeRow = document.createElement('div');
+  badgeRow.className = 'profile-badges';
+  for (const badge of badges) {
+    const el = document.createElement('span');
+    el.className = 'profile-badge';
+    el.textContent = badge;
+    badgeRow.appendChild(el);
+  }
+
+  body.append(head, stats, badgeRow);
+  $('profile-modal').hidden = false;
+}
+
+function closeProfile() {
+  $('profile-modal').hidden = true;
+  state.profileUser = null;
+}
+
+// ------------------------------------------------------------ о сервере
+
+function openAbout() {
+  const data = state.server || {};
+  const portal = data.portal || {};
+  const rules = portal.rules || [];
+  const section = $('about-rules-section');
+  const list = $('about-rules');
+  list.innerHTML = '';
+  if (rules.length) {
+    section.hidden = false;
+    for (const rule of rules) {
+      const li = document.createElement('li');
+      li.textContent = rule;
+      list.appendChild(li);
+    }
+  } else {
+    section.hidden = true;
+  }
+  $('about-modal').hidden = false;
+}
+
+function closeAbout() {
+  $('about-modal').hidden = true;
+}
+
+async function copyLink() {
+  try {
+    await navigator.clipboard.writeText(window.location.href);
+    toast('Ссылка скопирована — зови друзей!', 'ok');
+  } catch {
+    toast('Не удалось скопировать ссылку', 'err');
+  }
+}
+
+function surprise() {
+  const query = SURPRISE_QUERIES[Math.floor(Math.random() * SURPRISE_QUERIES.length)];
+  addTrack(query);
 }
 
 function renderDiscordBadge(data) {
@@ -338,6 +769,8 @@ function renderNowPlaying(data) {
     $('time-total').textContent = '0:00';
     $('progress').style.width = '0%';
     cover.hidden = true;
+    $('cover-bars').hidden = true;
+    $('reactions').hidden = true;
     placeholder.classList.remove('hidden');
     $('btn-pause').textContent = '⏸';
     return;
@@ -346,6 +779,8 @@ function renderNowPlaying(data) {
   placeholder.classList.add('hidden');
   cover.hidden = false;
   cover.src = track.thumbnail;
+  $('cover-bars').hidden = Boolean(data.paused);
+  $('reactions').hidden = false;
   $('np-title').textContent = track.title;
   $('np-artist').textContent = track.artist;
   const votes = track.votes?.length || 0;
@@ -782,6 +1217,7 @@ function unmute() {
   const data = state.server;
   if (data?.source === 'browser' && data.current && !data.paused) player.playVideo();
   renderSource(data || {});
+  if (data) updateGuide(data);
   toast('Звук включён', 'ok');
 }
 
@@ -1071,6 +1507,22 @@ function bindEvents() {
 
   $('btn-unmute').addEventListener('click', unmute);
 
+  // ---- портал, гид, профили
+  $('btn-about').addEventListener('click', openAbout);
+  $('btn-about-2').addEventListener('click', openAbout);
+  $('about-close').addEventListener('click', closeAbout);
+  $('about-modal').addEventListener('click', (event) => {
+    if (event.target === $('about-modal')) closeAbout();
+  });
+  $('profile-close').addEventListener('click', closeProfile);
+  $('profile-modal').addEventListener('click', (event) => {
+    if (event.target === $('profile-modal')) closeProfile();
+  });
+  $('btn-copy-link').addEventListener('click', copyLink);
+  $('btn-surprise').addEventListener('click', surprise);
+  $('guide-avatar').addEventListener('click', toggleGuide);
+  $('guide-close').addEventListener('click', toggleGuide);
+
   $('btn-clear').addEventListener('click', () => {
     if (confirm('Очистить очередь?')) state.socket?.emit('clear-queue');
   });
@@ -1091,7 +1543,10 @@ function bindEvents() {
   });
 
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && !$('admin-modal').hidden) closeAdmin();
+    if (event.key !== 'Escape') return;
+    if (!$('admin-modal').hidden) closeAdmin();
+    if (!$('about-modal').hidden) closeAbout();
+    if (!$('profile-modal').hidden) closeProfile();
   });
 
   $('admin-skip').addEventListener('click', () => {
@@ -1118,6 +1573,8 @@ function bindEvents() {
 function init() {
   state.clientId = ensureClientId();
   loadProfile();
+  loadGuidePrefs();
+  buildReactions();
   $('name-input').value = state.profile.name;
   renderColors();
   bindEvents();
@@ -1132,6 +1589,12 @@ function init() {
   setInterval(() => {
     if (state.server) renderActivity(state.server);
   }, 20000);
+
+  // Гид по кругу рассказывает подсказки, когда нет важного сообщения.
+  setInterval(() => {
+    state.guideTipIndex += 1;
+    if (state.server && !$('guide').hidden) updateGuide(state.server);
+  }, 15000);
 }
 
 init();

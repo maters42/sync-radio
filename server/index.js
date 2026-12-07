@@ -2,6 +2,7 @@ import 'dotenv/config';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
+import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { Server } from 'socket.io';
@@ -22,6 +23,24 @@ const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '';
 const DATA_DIR = process.env.DATA_DIR
   ? path.resolve(process.env.DATA_DIR)
   : path.join(rootDir, 'data');
+
+// ------------------------------------------------------------------- портал
+// Настройки «портала Discord-сервера». Всё необязательное — есть разумные
+// значения по умолчанию, чтобы сайт выглядел хорошо без .env.
+const PORTAL = {
+  name: (process.env.SERVER_NAME || 'Sync Radio').slice(0, 40),
+  tagline: (
+    process.env.SERVER_TAGLINE ||
+    'Портал нашего Discord-сервера — музыка, друзья и хорошее настроение'
+  ).slice(0, 160),
+  invite: process.env.DISCORD_INVITE || '',
+  rules: String(process.env.SERVER_RULES || '')
+    .split('|')
+    .map((rule) => rule.trim())
+    .filter(Boolean)
+    .slice(0, 12),
+};
+const SERVER_STARTED_AT = Date.now();
 
 // ------------------------------------------------------------------ состояние
 
@@ -64,6 +83,8 @@ function publicUser(user) {
     color: user.color,
     role: user.role,
     roleLabel: ROLE_LABEL[user.role] || 'Слушатель',
+    tracksAdded: user.tracksAdded || 0,
+    createdAt: user.createdAt || null,
   };
 }
 
@@ -83,6 +104,13 @@ function statePayload(socket) {
     ...radio.snapshot(),
     users: onlineList(),
     me: me ? publicUser(me) : null,
+    portal: PORTAL,
+    leaderboard: accounts.leaderboard(),
+    stats: {
+      ...radio.stats,
+      uptime: Math.round((Date.now() - SERVER_STARTED_AT) / 1000),
+      startedAt: SERVER_STARTED_AT,
+    },
     serverTime: Date.now(),
   };
 }
@@ -181,6 +209,7 @@ io.on('connection', (socket) => {
       const track = await resolveTrack(payload.query);
       if (radio.queue.length >= 200) throw new Error('Очередь переполнена');
       const item = radio.enqueue(track, user);
+      accounts.addTrack(user.id);
       broadcast();
       reply({ ok: true, track: item });
     } catch (error) {
@@ -279,6 +308,21 @@ io.on('connection', (socket) => {
   socket.on('track-duration', (payload = {}) => {
     radio.setDuration(String(payload.videoId || ''), payload.duration);
     broadcast();
+  });
+
+  // Реакции на текущий трек: летят пузырьками у всех в комнате.
+  const REACTIONS = ['❤️', '🔥', '😂', '💀', '🎉', '👏'];
+  socket.on('react', (payload = {}) => {
+    const user = userFrom(socket);
+    if (!user) return;
+    const emoji = String(payload.emoji || '');
+    if (!REACTIONS.includes(emoji)) return;
+    io.emit('reaction', {
+      id: randomUUID(),
+      emoji,
+      name: user.name,
+      color: user.color,
+    });
   });
 
   // ------------------------------------------------------------- админка
@@ -396,7 +440,18 @@ app.get('/healthz', (_req, res) => {
 });
 
 app.get('/api/state', (_req, res) => {
-  res.json({ ...radio.snapshot(), users: onlineList(), serverTime: Date.now() });
+  res.json({
+    ...radio.snapshot(),
+    users: onlineList(),
+    portal: PORTAL,
+    leaderboard: accounts.leaderboard(),
+    stats: {
+      ...radio.stats,
+      uptime: Math.round((Date.now() - SERVER_STARTED_AT) / 1000),
+      startedAt: SERVER_STARTED_AT,
+    },
+    serverTime: Date.now(),
+  });
 });
 
 app.get('/api/network', requireModerator, (_req, res) => {
@@ -413,6 +468,7 @@ app.post('/api/queue', requireModerator, async (req, res) => {
       color: req.user.color,
       role: req.user.role,
     });
+    accounts.addTrack(req.user.id);
     broadcast();
     res.json({ ok: true, track: item });
   } catch (error) {
