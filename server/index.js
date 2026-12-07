@@ -1,0 +1,539 @@
+import 'dotenv/config';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import { fileURLToPath } from 'node:url';
+import express from 'express';
+import { Server } from 'socket.io';
+import { JsonStore } from './db.js';
+import { Accounts, ROLE_LABEL } from './auth.js';
+import { Radio } from './store.js';
+import { resolveTrack } from './resolver.js';
+import { DiscordBot } from './discord.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const rootDir = path.resolve(__dirname, '..');
+
+const PORT = Number(process.env.PORT) || 3000;
+const ROOM_PASSWORD = process.env.ROOM_PASSWORD || '';
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '';
+// На хостинге (Render/Fly/VPS) папку для данных задают через DATA_DIR,
+// чтобы подключить постоянный диск. Локально — обычная папка data/.
+const DATA_DIR = process.env.DATA_DIR
+  ? path.resolve(process.env.DATA_DIR)
+  : path.join(rootDir, 'data');
+
+// ------------------------------------------------------------------ состояние
+
+const store = new JsonStore(path.join(DATA_DIR, 'state.json'), {
+  users: {},
+  radio: {},
+});
+const accounts = new Accounts(store, { adminPassword: ADMIN_PASSWORD });
+
+const radio = new Radio();
+radio.restore(store.data.radio || {});
+
+const bot = new DiscordBot(radio, {
+  token: process.env.DISCORD_TOKEN || '',
+  clientId: process.env.CLIENT_ID || '',
+  voiceChannelId: process.env.VOICE_CHANNEL_ID || '',
+  textChannelId: process.env.TEXT_CHANNEL_ID || '',
+});
+
+function persist() {
+  store.data.radio = radio.serialize();
+  store.save();
+}
+
+const app = express();
+const server = http.createServer(app);
+const io = new Server(server, { cors: { origin: '*' } });
+
+app.use(express.json({ limit: '32kb' }));
+app.use(express.static(path.join(rootDir, 'public')));
+
+// ------------------------------------------------------------------ helpers
+
+const onlineUsers = new Map(); // socket.id -> account
+
+function publicUser(user) {
+  return {
+    id: user.id,
+    name: user.name,
+    color: user.color,
+    role: user.role,
+    roleLabel: ROLE_LABEL[user.role] || 'Слушатель',
+  };
+}
+
+function userFrom(socket) {
+  return onlineUsers.get(socket.id) || null;
+}
+
+function onlineList() {
+  const seen = new Map();
+  for (const user of onlineUsers.values()) seen.set(user.id, publicUser(user));
+  return [...seen.values()];
+}
+
+function statePayload(socket) {
+  const me = socket ? userFrom(socket) : null;
+  return {
+    ...radio.snapshot(),
+    users: onlineList(),
+    me: me ? publicUser(me) : null,
+    serverTime: Date.now(),
+  };
+}
+
+function broadcast() {
+  io.emit('state', statePayload(null));
+  persist();
+}
+
+function sendError(socket, message) {
+  socket.emit('error-message', message);
+}
+
+function isModerator(user) {
+  return accounts.isModerator(user);
+}
+
+function isOwner(user) {
+  return accounts.isOwner(user);
+}
+
+function normalizeClientId(value) {
+  const id = String(value || '').trim();
+  if (!/^[A-Za-z0-9_-]{16,64}$/.test(id)) return null;
+  return id;
+}
+
+function localAddresses() {
+  const list = [];
+  for (const entries of Object.values(os.networkInterfaces())) {
+    for (const entry of entries || []) {
+      if (entry.family === 'IPv4' && !entry.internal) {
+        list.push(`http://${entry.address}:${PORT}`);
+      }
+    }
+  }
+  return list;
+}
+
+function checkRoomPassword(socket) {
+  if (!ROOM_PASSWORD) return true;
+  return socket.handshake.auth?.password === ROOM_PASSWORD;
+}
+
+/** Модерация через REST (панель Discord, интеграции). */
+function requireModerator(req, res, next) {
+  const clientId = req.get('x-client-id') || '';
+  const user = accounts.get(clientId);
+  if (!accounts.isModerator(user)) {
+    return res.status(403).json({ ok: false, error: 'Нет прав. Войдите как администратор.' });
+  }
+  req.user = user;
+  next();
+}
+
+// ------------------------------------------------------------ socket.io API
+
+io.use((socket, next) => {
+  if (!checkRoomPassword(socket)) return next(new Error('Неверный пароль комнаты'));
+  const clientId = normalizeClientId(socket.handshake.auth?.clientId);
+  if (!clientId) return next(new Error('Не удалось определить устройство — обновите страницу'));
+  socket.data.clientId = clientId;
+  next();
+});
+
+io.on('connection', (socket) => {
+  radio.setListeners(onlineList().length);
+
+  socket.on('hello', (payload = {}, ack) => {
+    const name = String(payload.name || '').trim().slice(0, 24) || 'Гость';
+    const color = /^#[0-9a-f]{6}$/i.test(payload.color || '') ? payload.color : '#8b5cf6';
+
+    const { user, banned } = accounts.touch(socket.data.clientId, name, color);
+    if (banned) {
+      socket.emit('banned', 'Вас заблокировали в этой комнате');
+      socket.disconnect(true);
+      return;
+    }
+
+    onlineUsers.set(socket.id, user);
+    radio.setListeners(onlineList().length);
+    radio.log(`${name} в комнате`, 'join');
+
+    socket.emit('you', publicUser(user));
+    if (typeof ack === 'function') ack({ ok: true, me: publicUser(user) });
+    broadcast();
+  });
+
+  socket.on('add-track', async (payload = {}, ack) => {
+    const reply = (result) => (typeof ack === 'function' ? ack(result) : undefined);
+    const user = userFrom(socket);
+    if (!user) return reply({ ok: false, error: 'Сначала войдите в комнату' });
+    if (user.banned) return reply({ ok: false, error: 'Вы заблокированы' });
+
+    try {
+      const track = await resolveTrack(payload.query);
+      if (radio.queue.length >= 200) throw new Error('Очередь переполнена');
+      const item = radio.enqueue(track, user);
+      broadcast();
+      reply({ ok: true, track: item });
+    } catch (error) {
+      reply({ ok: false, error: error.message });
+      sendError(socket, error.message);
+    }
+  });
+
+  socket.on('remove-track', (id, ack) => {
+    const user = userFrom(socket);
+    const track = radio.queue.find((t) => t.id === String(id));
+    if (!user || !track) return ack?.({ ok: false });
+    const own = track.addedBy?.id === user.id;
+    if (!own && !isModerator(user)) {
+      sendError(socket, 'Можно убирать только свои треки. Чужой трек уберёт администратор.');
+      return ack?.({ ok: false });
+    }
+    const ok = radio.remove(String(id), user);
+    broadcast();
+    ack?.({ ok });
+  });
+
+  socket.on('play-now', (id, ack) => {
+    const user = userFrom(socket);
+    const track = radio.queue.find((t) => t.id === String(id));
+    if (!user || !track) return ack?.({ ok: false });
+    const own = track.addedBy?.id === user.id;
+    if (!own && !isModerator(user)) {
+      sendError(socket, 'Ставить чужие треки вперёд может только администратор.');
+      return ack?.({ ok: false });
+    }
+    const ok = radio.playNow(String(id), user);
+    broadcast();
+    ack?.({ ok });
+  });
+
+  socket.on('clear-queue', () => {
+    const user = userFrom(socket);
+    if (!isModerator(user)) return sendError(socket, 'Очищать очередь может только администратор');
+    radio.clear(user);
+    broadcast();
+  });
+
+  socket.on('skip', () => {
+    const user = userFrom(socket);
+    if (!user) return;
+
+    // У админов приоритет: пропуск мгновенный, без голосования.
+    if (isModerator(user)) {
+      radio.next('skip');
+      radio.log(`${user.name} (админ) пропустил трек`, 'skip');
+      broadcast();
+      return;
+    }
+
+    const result = radio.voteSkip(socket.id);
+    if (result.skipped) {
+      radio.log(`${user.name} запустил пропуск трека`, 'skip');
+    } else {
+      radio.log(`${user.name} голосует за пропуск (${result.votes}/${result.needed})`, 'skip');
+    }
+    broadcast();
+  });
+
+  socket.on('toggle-pause', (force) => {
+    const user = userFrom(socket);
+    if (!isModerator(user)) return sendError(socket, 'Ставить на паузу может только администратор');
+
+    const shouldPause = typeof force === 'boolean' ? force : !radio.paused;
+    if (shouldPause) {
+      radio.pause();
+      radio.log(`${user.name} поставил на паузу`, 'pause');
+    } else {
+      radio.resume();
+      radio.log(`${user.name} продолжил воспроизведение`, 'pause');
+    }
+    broadcast();
+  });
+
+  socket.on('set-source', (source) => {
+    const user = userFrom(socket);
+    if (!isModerator(user)) return sendError(socket, 'Переключать источник звука может только администратор');
+    try {
+      radio.setSource(source, user);
+    } catch (error) {
+      sendError(socket, error.message);
+    }
+    broadcast();
+  });
+
+  socket.on('track-ended', (payload = {}) => {
+    radio.onTrackEnd('browser', payload.videoId);
+    broadcast();
+  });
+
+  socket.on('track-duration', (payload = {}) => {
+    radio.setDuration(String(payload.videoId || ''), payload.duration);
+    broadcast();
+  });
+
+  // ------------------------------------------------------------- админка
+
+  socket.on('admin:claim', (payload = {}, ack) => {
+    const user = userFrom(socket);
+    if (!user) return ack?.({ ok: false, error: 'Сначала войдите в комнату' });
+    const result = accounts.claimOwner(user.id, payload.password);
+    if (!result.ok) return ack?.(result);
+    radio.log(`${user.name} вошёл как владелец`, 'admin');
+    socket.emit('you', publicUser(result.user));
+    broadcast();
+    ack?.({ ok: true, me: publicUser(result.user) });
+  });
+
+  socket.on('admin:list', (ack) => {
+    const user = userFrom(socket);
+    if (!isModerator(user)) return ack?.({ ok: false, error: 'Нет прав' });
+    const onlineIds = new Set(onlineList().map((u) => u.id));
+    const users = accounts.list().map((account) => ({
+      ...publicUser(account),
+      banned: Boolean(account.banned),
+      online: onlineIds.has(account.id),
+      lastSeenAt: account.lastSeenAt,
+    }));
+    ack?.({
+      ok: true,
+      users,
+      me: publicUser(user),
+      canManageRoles: isOwner(user),
+      network: localAddresses(),
+    });
+  });
+
+  socket.on('admin:set-role', (payload = {}, ack) => {
+    const user = userFrom(socket);
+    const result = accounts.setRole(user, String(payload.targetId || ''), payload.role);
+    if (result.ok) {
+      radio.log(
+        `${user.name} выдал роль «${ROLE_LABEL[result.user.role]}» игроку ${result.user.name}`,
+        'admin',
+      );
+      // Обновляем роль у подключённых сессий этого пользователя.
+      for (const [socketId, online] of onlineUsers.entries()) {
+        if (online.id === result.user.id) {
+          onlineUsers.set(socketId, result.user);
+          io.to(socketId).emit('you', publicUser(result.user));
+        }
+      }
+      broadcast();
+    }
+    ack?.(result);
+  });
+
+  socket.on('admin:set-ban', (payload = {}, ack) => {
+    const user = userFrom(socket);
+    const result = accounts.setBanned(user, String(payload.targetId || ''), Boolean(payload.banned));
+    if (result.ok) {
+      radio.log(
+        `${user.name} ${result.user.banned ? 'забанил' : 'разбанил'} ${result.user.name}`,
+        result.user.banned ? 'remove' : 'admin',
+      );
+      if (result.user.banned) {
+        for (const [socketId, online] of onlineUsers.entries()) {
+          if (online.id === result.user.id) {
+            io.to(socketId).emit('banned', 'Вас заблокировали в этой комнате');
+            io.sockets.sockets.get(socketId)?.disconnect(true);
+          }
+        }
+      }
+      broadcast();
+    }
+    ack?.(result);
+  });
+
+  socket.on('admin:kick', (payload = {}, ack) => {
+    const user = userFrom(socket);
+    if (!isModerator(user)) return ack?.({ ok: false, error: 'Нет прав' });
+    const targetId = String(payload.targetId || '');
+    const target = accounts.get(targetId);
+    if (!target) return ack?.({ ok: false, error: 'Пользователь не найден' });
+    if (target.role === 'owner') return ack?.({ ok: false, error: 'Владельца выгнать нельзя' });
+    for (const [socketId, online] of onlineUsers.entries()) {
+      if (online.id === targetId) {
+        io.to(socketId).emit('kicked', 'Администратор исключил вас из комнаты');
+        io.sockets.sockets.get(socketId)?.disconnect(true);
+      }
+    }
+    ack?.({ ok: true });
+  });
+
+  socket.on('disconnect', () => {
+    const user = onlineUsers.get(socket.id);
+    onlineUsers.delete(socket.id);
+    radio.setListeners(onlineList().length);
+    if (user) radio.log(`${user.name} вышел`, 'leave');
+    broadcast();
+  });
+
+  socket.emit('state', statePayload(socket));
+  const me = userFrom(socket);
+  if (me) socket.emit('you', publicUser(me));
+});
+
+// ------------------------------------------------------------------- REST
+
+// Проверка живости для хостинга и внешних пингеров (UptimeRobot и т.п.).
+app.get('/healthz', (_req, res) => {
+  res.json({
+    ok: true,
+    uptime: Math.round(process.uptime()),
+    discord: radio.discord?.status || 'off',
+    listeners: onlineUsers.size,
+  });
+});
+
+app.get('/api/state', (_req, res) => {
+  res.json({ ...radio.snapshot(), users: onlineList(), serverTime: Date.now() });
+});
+
+app.get('/api/network', requireModerator, (_req, res) => {
+  res.json({ addresses: localAddresses(), port: PORT });
+});
+
+app.post('/api/queue', requireModerator, async (req, res) => {
+  try {
+    const { query, name } = req.body || {};
+    const track = await resolveTrack(query);
+    const item = radio.enqueue(track, {
+      id: req.user.id,
+      name: String(name || req.user.name || 'Discord').slice(0, 24),
+      color: req.user.color,
+      role: req.user.role,
+    });
+    broadcast();
+    res.json({ ok: true, track: item });
+  } catch (error) {
+    res.status(400).json({ ok: false, error: error.message });
+  }
+});
+
+app.post('/api/skip', requireModerator, (_req, res) => {
+  radio.next('skip');
+  broadcast();
+  res.json({ ok: true });
+});
+
+app.post('/api/pause', requireModerator, (req, res) => {
+  if (req.body?.pause === false) radio.resume();
+  else radio.pause();
+  broadcast();
+  res.json({ ok: true, paused: radio.paused });
+});
+
+app.post('/api/source', requireModerator, (req, res) => {
+  try {
+    radio.setSource(req.body?.source, req.user);
+    broadcast();
+    res.json({ ok: true, source: radio.source });
+  } catch (error) {
+    res.status(400).json({ ok: false, error: error.message });
+  }
+});
+
+app.get('/api/discord/channels', requireModerator, (_req, res) => {
+  try {
+    res.json(bot.listChannels());
+  } catch (error) {
+    res.status(400).json({ ok: false, error: error.message });
+  }
+});
+
+app.get('/api/discord/invite', requireModerator, (_req, res) => {
+  res.json({ url: bot.inviteUrl() });
+});
+
+app.post('/api/discord/join', requireModerator, async (req, res) => {
+  try {
+    const result = await bot.join(req.body?.channelId);
+    broadcast();
+    res.json({ ok: true, ...result });
+  } catch (error) {
+    res.status(400).json({ ok: false, error: error.message });
+  }
+});
+
+app.post('/api/discord/leave', requireModerator, (_req, res) => {
+  bot.leave();
+  broadcast();
+  res.json({ ok: true });
+});
+
+// --------------------------------------------------------- связка Radio->бот
+
+radio.on('play', (track) => {
+  if (radio.source !== 'discord') return;
+  if (!bot.connection) {
+    try {
+      radio.setSource('browser', { name: 'Система' });
+    } catch {
+      /* ignore */
+    }
+    broadcast();
+    return;
+  }
+  bot.play(track);
+});
+radio.on('pause', () => bot.pause());
+radio.on('resume', () => bot.resume());
+radio.on('stop', () => bot.stop());
+radio.on('change', () => persist());
+
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`\n  Sync Radio → http://localhost:${PORT}`);
+  if (!process.env.DATA_DIR) {
+    for (const address of localAddresses()) {
+      console.log(`  В локальной сети → ${address}`);
+    }
+  }
+  const publicUrl =
+    process.env.PUBLIC_URL ||
+    process.env.RENDER_EXTERNAL_URL ||
+    (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : '');
+  if (publicUrl) console.log(`  Публичный адрес → ${publicUrl}`);
+  console.log('');
+  if (!ADMIN_PASSWORD) {
+    console.warn('  ⚠ ADMIN_PASSWORD не задан — админ-панель недоступна.');
+    console.warn('    Добавьте ADMIN_PASSWORD=... в .env (или переменные окружения) и перезапустите.\n');
+  } else {
+    console.log('  Вход владельца: кнопка «Админ» на сайте, пароль из ADMIN_PASSWORD\n');
+  }
+  if (ROOM_PASSWORD) console.log('  Комната защищена паролем (ROOM_PASSWORD)\n');
+});
+
+bot.start().catch((error) => console.error('[discord] старт:', error.message));
+
+// Корректное завершение: хостинг присылает SIGTERM при перезапуске/остановке.
+let shuttingDown = false;
+function shutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`\n  [${signal}] сохраняю состояние и выхожу…`);
+  try {
+    store.saveNow();
+  } catch {
+    /* ignore */
+  }
+  try {
+    bot.leave();
+  } catch {
+    /* ignore */
+  }
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 3000).unref();
+}
+
+process.on('SIGINT', () => shutdown('SIGINT'));
+process.on('SIGTERM', () => shutdown('SIGTERM'));

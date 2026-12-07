@@ -1,0 +1,28 @@
+# Render Blueprint — бесплатный хостинг без вашего компьютера.
+# 1) Залейте проект на GitHub.
+# 2) render.com → New → Blueprint → выберите репозиторий.
+# 3) Впишите секреты (DISCORD_TOKEN, ADMIN_PASSWORD) в дашборде Render.
+services:
+  - type: web
+    name: sync-radio
+    runtime: node
+    plan: free
+    buildCommand: npm ci --omit=dev
+    startCommand: node server/index.js
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: 20.19.0
+      - key: DISCORD_TOKEN
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: CLIENT_ID
+        sync: false
+      - key: VOICE_CHANNEL_ID
+        sync: false
+      - key: TEXT_CHANNEL_ID
+        sync: false
+      - key: ROOM_PASSWORD
+        sync: false

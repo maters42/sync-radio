@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sync Radio — общая музыка для Discord</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='24' fill='%238b5cf6'/%3E%3Cpath d='M40 30l30 20-30 20z' fill='white'/%3E%3C/svg%3E"
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="styles.css?v=3" />
+  </head>
+  <body>
+    <div class="glow glow-a"></div>
+    <div class="glow glow-b"></div>
+
+    <div id="join-screen" class="join-screen">
+      <form id="join-form" class="join-card">
+        <div class="brand">
+          <span class="brand-mark">▶</span>
+          <span>Sync Radio</span>
+        </div>
+        <h1>Слушайте музыку вместе</h1>
+        <p class="muted">
+          Общая очередь для браузера и голосового канала Discord. Кто угодно может
+          добавить трек — все услышат его одновременно.
+        </p>
+        <label class="field">
+          <span>Ваше имя</span>
+          <input id="name-input" maxlength="24" placeholder="Например, Илюха" autocomplete="nickname" />
+        </label>
+        <label class="field">
+          <span>Цвет</span>
+          <div class="color-row" id="color-row"></div>
+        </label>
+        <label class="field" id="password-field" hidden>
+          <span>Пароль комнаты</span>
+          <input id="password-input" type="password" placeholder="••••••" autocomplete="current-password" />
+        </label>
+        <button class="btn primary big" type="submit">Войти в комнату</button>
+        <p id="join-error" class="error" hidden></p>
+      </form>
+    </div>
+
+    <div id="app" class="app" hidden>
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-mark">▶</span>
+          <span>Sync Radio</span>
+        </div>
+        <div class="topbar-right">
+          <div class="badge" id="listeners-badge">0 слушателей</div>
+          <div class="badge discord" id="discord-badge">Discord: не подключён</div>
+          <div class="me" id="me-badge"></div>
+          <button class="btn admin-btn" id="btn-admin" title="Админ-панель">🔑 Админ</button>
+        </div>
+      </header>
+
+      <main class="layout">
+        <section class="card player-card">
+          <div class="player-frame">
+            <div id="player"></div>
+            <div class="player-placeholder" id="player-placeholder">
+              <div class="eq"><span></span><span></span><span></span><span></span><span></span></div>
+              <p>Очередь пуста</p>
+              <small class="muted">Добавьте первый трек — и комната оживёт</small>
+            </div>
+          </div>
+
+          <div class="now-playing">
+            <img id="cover" class="cover" alt="" hidden />
+            <div class="np-info">
+              <div class="np-title" id="np-title">Ничего не играет</div>
+              <div class="np-artist muted" id="np-artist">Добавьте ссылку на YouTube</div>
+              <div class="np-meta muted" id="np-meta"></div>
+            </div>
+            <div class="np-time">
+              <span id="time-current">0:00</span>
+              <span class="muted">/</span>
+              <span id="time-total" class="muted">0:00</span>
+            </div>
+          </div>
+
+          <div class="progress"><div class="progress-fill" id="progress"></div></div>
+
+          <div class="controls">
+            <button class="btn icon" id="btn-pause" title="Пауза / продолжить">⏸</button>
+            <button class="btn icon" id="btn-skip" title="Пропустить (голосование)">⏭</button>
+            <button class="btn ghost" id="btn-sync" title="Подогнать позицию">⟳ Синхронизировать</button>
+            <button class="btn ghost" id="btn-unmute" title="Включить звук">🔈 Включить звук</button>
+            <div class="source-switch" id="source-switch">
+              <button data-source="browser" class="active">🔊 Браузер</button>
+              <button data-source="discord">🎧 Discord</button>
+            </div>
+          </div>
+
+          <form id="add-form" class="add-form">
+            <input
+              id="add-input"
+              placeholder="Ссылка на YouTube или название трека"
+              maxlength="500"
+              autocomplete="off"
+            />
+            <button class="btn primary" type="submit" id="add-button">Добавить</button>
+          </form>
+          <div class="chips" id="chips">
+            <button class="chip" data-example="lofi hip hop radio">🎵 Lo-fi</button>
+            <button class="chip" data-example="phonk mix">🔥 Phonk</button>
+            <button class="chip" data-example="rus rap 2024">🎤 Русский рэп</button>
+          </div>
+        </section>
+
+        <aside class="side">
+          <section class="card">
+            <div class="card-head">
+              <h2>Очередь <span class="count" id="queue-count">0</span></h2>
+              <button class="link" id="btn-clear">Очистить</button>
+            </div>
+            <ul class="queue" id="queue"></ul>
+            <p class="empty muted" id="queue-empty">Пока пусто. Добавьте трек выше.</p>
+          </section>
+
+          <section class="card">
+            <div class="card-head">
+              <h2>Активность</h2>
+            </div>
+            <ul class="activity" id="activity"></ul>
+          </section>
+
+          <section class="card">
+            <div class="card-head">
+              <h2>Discord</h2>
+            </div>
+            <div id="discord-panel" class="discord-panel"></div>
+          </section>
+        </aside>
+      </main>
+    </div>
+
+    <div id="toast" class="toast" hidden></div>
+
+    <!-- ---------------------------------------------------- админ-панель -->
+    <div id="admin-modal" class="modal" hidden>
+      <div class="modal-card">
+        <div class="modal-head">
+          <h2 id="admin-title">Админ-панель</h2>
+          <button class="modal-close" id="admin-close" title="Закрыть">✕</button>
+        </div>
+
+        <div id="admin-login" class="admin-login" hidden>
+          <p class="muted">
+            Введите пароль владельца, чтобы получить полный доступ к управлению комнатой.
+            Пароль задаётся в <code>ADMIN_PASSWORD</code> в файле <code>.env</code>.
+          </p>
+          <form id="admin-login-form" class="admin-login-form">
+            <input id="admin-password" type="password" placeholder="Пароль администратора" autocomplete="current-password" />
+            <button class="btn primary" type="submit">Войти</button>
+          </form>
+          <p id="admin-login-error" class="error" hidden></p>
+        </div>
+
+        <div id="admin-content" hidden>
+          <div class="admin-who" id="admin-who"></div>
+
+          <section class="admin-section">
+            <h3>Модерация</h3>
+            <div class="admin-actions">
+              <button class="btn ghost" id="admin-skip">⏭ Пропустить трек</button>
+              <button class="btn ghost" id="admin-pause">⏸ Пауза / играть</button>
+              <button class="btn danger" id="admin-clear">🗑 Очистить очередь</button>
+            </div>
+          </section>
+
+          <section class="admin-section">
+            <h3>Пользователи <span class="count" id="admin-users-count">0</span></h3>
+            <ul class="admin-users" id="admin-users"></ul>
+          </section>
+
+          <section class="admin-section" id="admin-access">
+            <h3>Доступ к сайту</h3>
+            <div id="admin-links"></div>
+            <p class="hint">
+              Для доступа из интернета запустите <code>start-public.bat</code> —
+              он поднимет защищённый туннель и покажет публичную ссылку.
+            </p>
+          </section>
+        </div>
+      </div>
+    </div>
+
+    <script src="https://www.youtube.com/iframe_api"></script>
+    <script src="/socket.io/socket.io.js"></script>
+    <script src="app.js?v=3"></script>
+  </body>
+</html>
