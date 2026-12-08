@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { Server } from 'socket.io';
 import { JsonStore } from './db.js';
-import { Accounts, ROLE_LABEL } from './auth.js';
+import { Accounts, ROLE_LABEL, rankOf } from './auth.js';
 import { Radio } from './store.js';
 import { Community } from './community.js';
 import { TARGET_PRANKS, GLOBAL_PRANKS, isTargetPrank, isGlobalPrank } from './pranks.js';
@@ -20,6 +20,19 @@ const rootDir = path.resolve(__dirname, '..');
 const PORT = Number(process.env.PORT) || 3000;
 const ROOM_PASSWORD = process.env.ROOM_PASSWORD || '';
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '';
+const SUPERADMIN_PASSWORD = process.env.SUPERADMIN_PASSWORD || '';
+
+/** Список clientId из .env: "a,b,c" → массив. */
+function clientIdList(value) {
+  return String(value || '')
+    .split(/[,;\s]+/)
+    .map((id) => id.trim())
+    .filter((id) => /^[A-Za-z0-9_-]{16,64}$/.test(id));
+}
+
+// Эти clientId всегда получают роль при входе — даже если state.json потеряется.
+const OWNER_CLIENT_IDS = clientIdList(process.env.OWNER_CLIENT_IDS);
+const SUPERADMIN_CLIENT_IDS = clientIdList(process.env.SUPERADMIN_CLIENT_IDS);
 // На хостинге (Render/Fly/VPS) папку для данных задают через DATA_DIR,
 // чтобы подключить постоянный диск. Локально — обычная папка data/.
 const DATA_DIR = process.env.DATA_DIR
@@ -51,7 +64,12 @@ const store = new JsonStore(path.join(DATA_DIR, 'state.json'), {
   radio: {},
   community: {},
 });
-const accounts = new Accounts(store, { adminPassword: ADMIN_PASSWORD });
+const accounts = new Accounts(store, {
+  adminPassword: ADMIN_PASSWORD,
+  superPassword: SUPERADMIN_PASSWORD,
+  ownerIds: OWNER_CLIENT_IDS,
+  superIds: SUPERADMIN_CLIENT_IDS,
+});
 
 const radio = new Radio();
 radio.restore(store.data.radio || {});
@@ -167,6 +185,10 @@ function isOwner(user) {
   return accounts.isOwner(user);
 }
 
+function isSuperAdmin(user) {
+  return accounts.isSuperAdmin(user);
+}
+
 function normalizeClientId(value) {
   const id = String(value || '').trim();
   if (!/^[A-Za-z0-9_-]{16,64}$/.test(id)) return null;
@@ -225,12 +247,15 @@ io.on('connection', (socket) => {
       return;
     }
 
-    onlineUsers.set(socket.id, user);
+    // Закреплённые в .env роли выдаются при каждом входе.
+    const account = accounts.applyEnvRole(socket.data.clientId) || user;
+
+    onlineUsers.set(socket.id, account);
     radio.setListeners(onlineList().length);
     radio.log(`${name} в комнате`, 'join');
 
-    socket.emit('you', publicUser(user));
-    if (typeof ack === 'function') ack({ ok: true, me: publicUser(user) });
+    socket.emit('you', publicUser(account));
+    if (typeof ack === 'function') ack({ ok: true, me: publicUser(account) });
     broadcast();
   });
 
@@ -462,7 +487,9 @@ io.on('connection', (socket) => {
     const target = accounts.get(String(payload.targetId || ''));
     if (!target) return ack?.({ ok: false, error: 'Участник не найден' });
     if (target.id === user.id) return ack?.({ ok: false, error: 'Над собой шалить неинтересно' });
-    if (target.role === 'owner') return ack?.({ ok: false, error: 'Над владельцем шалить нельзя' });
+    if (rankOf(target) >= rankOf(user)) {
+      return ack?.({ ok: false, error: 'Над этим участником шалить нельзя' });
+    }
     if (!socketsOf(target.id).length) return ack?.({ ok: false, error: 'Участник не в сети' });
 
     const last = prankCooldown.get(target.id) || 0;
@@ -509,12 +536,40 @@ io.on('connection', (socket) => {
   socket.on('admin:claim', (payload = {}, ack) => {
     const user = userFrom(socket);
     if (!user) return ack?.({ ok: false, error: 'Сначала войдите в комнату' });
-    const result = accounts.claimOwner(user.id, payload.password);
+    const result = accounts.claimAccess(user.id, payload.password);
     if (!result.ok) return ack?.(result);
-    radio.log(`${user.name} вошёл как владелец`, 'admin');
-    socket.emit('you', publicUser(result.user));
+    radio.log(
+      `${user.name} вошёл как ${ROLE_LABEL[result.user.role] || 'администратор'}`,
+      'admin',
+    );
+    // Обновляем роль во всех открытых вкладках этого человека.
+    for (const [socketId, online] of onlineUsers.entries()) {
+      if (online.id === result.user.id) {
+        onlineUsers.set(socketId, result.user);
+        io.to(socketId).emit('you', publicUser(result.user));
+      }
+    }
     broadcast();
     ack?.({ ok: true, me: publicUser(result.user) });
+  });
+
+  socket.on('admin:logout', (ack) => {
+    const user = userFrom(socket);
+    if (!user) return ack?.({ ok: false });
+    // Закреплённые в .env роли не снимаются.
+    if (OWNER_CLIENT_IDS.includes(user.id) || SUPERADMIN_CLIENT_IDS.includes(user.id)) {
+      return ack?.({ ok: false, error: 'Ваша роль закреплена в .env и не снимается' });
+    }
+    user.role = 'user';
+    store.save();
+    for (const [socketId, online] of onlineUsers.entries()) {
+      if (online.id === user.id) {
+        onlineUsers.set(socketId, user);
+        io.to(socketId).emit('you', publicUser(user));
+      }
+    }
+    broadcast();
+    ack?.({ ok: true });
   });
 
   socket.on('admin:list', (ack) => {
@@ -532,6 +587,7 @@ io.on('connection', (socket) => {
       users,
       me: publicUser(user),
       canManageRoles: isOwner(user),
+      isSuper: isSuperAdmin(user),
       network: localAddresses(),
     });
   });
@@ -583,7 +639,10 @@ io.on('connection', (socket) => {
     const targetId = String(payload.targetId || '');
     const target = accounts.get(targetId);
     if (!target) return ack?.({ ok: false, error: 'Пользователь не найден' });
-    if (target.role === 'owner') return ack?.({ ok: false, error: 'Владельца выгнать нельзя' });
+    if (rankOf(target) >= rankOf(user)) {
+      return ack?.({ ok: false, error: 'Этого пользователя выгнать нельзя' });
+    }
+    if (targetId === user.id) return ack?.({ ok: false, error: 'Себя выгнать нельзя' });
     for (const [socketId, online] of onlineUsers.entries()) {
       if (online.id === targetId) {
         io.to(socketId).emit('kicked', 'Администратор исключил вас из комнаты');

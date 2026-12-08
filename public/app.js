@@ -14,6 +14,10 @@ const COLORS = [
 const STORAGE_KEY = 'sync-radio-profile';
 const CLIENT_KEY = 'sync-radio-client';
 const GUIDE_KEY = 'sync-radio-guide';
+// Пароль админки запоминается, чтобы вход не терялся при перезагрузке.
+const ADMIN_KEY = 'sync-radio-admin-pass';
+
+const ROLE_WEIGHT = { user: 1, admin: 2, owner: 3, superadmin: 4 };
 
 const REACTIONS = ['❤️', '🔥', '😂', '💀', '🎉', '👏'];
 
@@ -111,6 +115,25 @@ function loadProfile() {
 
 function saveProfile() {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(state.profile));
+}
+
+// ----------------------------------------------------- запоминание входа
+
+function loadAdminPassword() {
+  try {
+    return localStorage.getItem(ADMIN_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function saveAdminPassword(password) {
+  try {
+    if (password) localStorage.setItem(ADMIN_KEY, password);
+    else localStorage.removeItem(ADMIN_KEY);
+  } catch {
+    /* ignore */
+  }
 }
 
 function initials(name) {
@@ -212,6 +235,14 @@ function connect(password = '') {
     loadTab();
     renderMe();
     showGuide();
+
+    // Возвращаем сохранённый вход в админку (переживает перезагрузку).
+    const savedPassword = loadAdminPassword();
+    if (savedPassword) {
+      socket.emit('admin:claim', { password: savedPassword }, (result) => {
+        if (!result?.ok) saveAdminPassword('');
+      });
+    }
   });
 
   socket.on('connect_error', (error) => {
@@ -249,7 +280,14 @@ function connect(password = '') {
   socket.on('you', (me) => {
     state.me = me;
     renderMe();
-    if (me && isModerator()) loadAdminData();
+    syncAdminChrome();
+    if (me && isModerator()) {
+      loadAdminData();
+    } else if (!$('admin-modal').hidden && !$('admin-content').hidden) {
+      // Роль сняли прямо во время работы в админке.
+      closeAdmin();
+      toast('Доступ к админке снят', 'err');
+    }
   });
 
   socket.on('banned', (message) => {
@@ -276,12 +314,20 @@ function myRole() {
   return state.me?.role || 'user';
 }
 
+function rankOf(role) {
+  return ROLE_WEIGHT[role] || 0;
+}
+
 function isModerator() {
-  return myRole() === 'owner' || myRole() === 'admin';
+  return rankOf(myRole()) >= ROLE_WEIGHT.admin;
 }
 
 function isOwner() {
-  return myRole() === 'owner';
+  return rankOf(myRole()) >= ROLE_WEIGHT.owner;
+}
+
+function isSuperAdmin() {
+  return myRole() === 'superadmin';
 }
 
 // ---------------------------------------------------------------- rendering
@@ -290,7 +336,8 @@ function roleBadge(role, label) {
   if (!role || role === 'user') return null;
   const badge = document.createElement('span');
   badge.className = `role-badge ${role}`;
-  badge.textContent = role === 'owner' ? '👑 Владелец' : '🛡 Админ';
+  badge.textContent =
+    role === 'superadmin' ? '⭐ Главный админ' : role === 'owner' ? '👑 Владелец' : '🛡 Админ';
   badge.title = label || '';
   return badge;
 }
@@ -311,7 +358,11 @@ function renderMe() {
 
   const adminButton = $('btn-admin');
   if (isModerator()) {
-    adminButton.textContent = isOwner() ? '👑 Админ-панель' : '🛡 Админ-панель';
+    adminButton.textContent = isSuperAdmin()
+      ? '⭐ Админ-панель'
+      : isOwner()
+        ? '👑 Админ-панель'
+        : '🛡 Админ-панель';
     adminButton.classList.add('active');
   } else {
     adminButton.textContent = '🔑 Админ';
@@ -373,6 +424,7 @@ function formatUptime(seconds) {
 }
 
 function roleLabel(user) {
+  if (user.role === 'superadmin') return 'Главный админ';
   if (user.role === 'owner') return 'Владелец';
   if (user.role === 'admin') return 'Админ';
   return 'Слушатель';
@@ -1640,8 +1692,9 @@ function runPrank(prank) {
 // --------------------------------------------------------------- админ-UI
 
 function prankTargets() {
+  const myRank = rankOf(myRole());
   return (state.adminUsers || []).filter(
-    (user) => user.online && user.id !== state.me?.id && user.role !== 'owner',
+    (user) => user.online && user.id !== state.me?.id && rankOf(user.role) < myRank,
   );
 }
 
@@ -1973,6 +2026,7 @@ function openAdmin() {
     return;
   }
   $('admin-modal').hidden = false;
+  syncAdminChrome();
   if (isModerator()) {
     $('admin-login').hidden = true;
     $('admin-content').hidden = false;
@@ -1984,6 +2038,14 @@ function openAdmin() {
     $('admin-password').value = '';
     setTimeout(() => $('admin-password').focus(), 50);
   }
+}
+
+/** Сайдбар «Илюха питух» и кнопка «Сменить» — только для главного админа. */
+function syncAdminChrome() {
+  const superAdmin = isSuperAdmin();
+  $('admin-sidebar').hidden = !superAdmin;
+  $('admin-logout').hidden = !superAdmin;
+  $('admin-card').classList.toggle('has-sidebar', superAdmin);
 }
 
 function closeAdmin() {
@@ -2011,14 +2073,17 @@ function renderAdmin(me) {
   avatar.style.background = state.profile.color;
   avatar.textContent = initials(state.profile.name);
   const text = document.createElement('span');
-  text.textContent = isOwner()
-    ? 'Вы вошли как владелец — можете выдавать админку и модерировать.'
-    : 'Вы админ — можете модерировать очередь. Роли выдаёт владелец.';
+  text.textContent = isSuperAdmin()
+    ? 'Вы главный админ — полный доступ: роли, модерация и шалости.'
+    : isOwner()
+      ? 'Вы владелец — можете выдавать админку и модерировать.'
+      : 'Вы админ — можете модерировать очередь. Роли выдаёт владелец.';
   who.append(avatar, text);
 
   const badge = roleBadge(myRole());
   if (badge) who.appendChild(badge);
 
+  syncAdminChrome();
   renderAdminUsers();
   renderAdminLinks();
   renderPranks();
@@ -2061,10 +2126,21 @@ function renderAdminUsers() {
     const actions = document.createElement('div');
     actions.className = 'u-actions';
     const isSelf = user.id === state.me?.id;
-    const isOwnerTarget = user.role === 'owner';
+    const targetRank = rankOf(user.role);
+    const myRank = rankOf(myRole());
 
-    if (state.adminCanManage && !isSelf && !isOwnerTarget) {
-      if (user.role === 'admin') {
+    if (state.adminCanManage && !isSelf && targetRank < myRank) {
+      if (user.role === 'superadmin') {
+        actions.appendChild(
+          miniButton('Снять главного', 'danger', () => adminSetRole(user.id, 'admin')),
+        );
+      } else if (user.role === 'owner') {
+        if (isSuperAdmin()) {
+          actions.appendChild(
+            miniButton('Снять владельца', 'danger', () => adminSetRole(user.id, 'admin')),
+          );
+        }
+      } else if (user.role === 'admin') {
         actions.appendChild(
           miniButton('Снять админа', 'danger', () => adminSetRole(user.id, 'user')),
         );
@@ -2072,18 +2148,20 @@ function renderAdminUsers() {
         actions.appendChild(
           miniButton('Дать админку', 'good', () => adminSetRole(user.id, 'admin')),
         );
+        if (isSuperAdmin()) {
+          actions.appendChild(
+            miniButton('⭐ Главный', 'good', () => adminSetRole(user.id, 'superadmin')),
+          );
+        }
       }
     }
 
-    if (isModerator() && !isSelf && !isOwnerTarget) {
-      const canBan = !(user.role === 'admin' && !isOwner());
-      if (canBan) {
-        actions.appendChild(
-          user.banned
-            ? miniButton('Разбанить', '', () => adminSetBan(user.id, false))
-            : miniButton('Бан', 'danger', () => adminSetBan(user.id, true)),
-        );
-      }
+    if (isModerator() && !isSelf && targetRank < myRank) {
+      actions.appendChild(
+        user.banned
+          ? miniButton('Разбанить', '', () => adminSetBan(user.id, false))
+          : miniButton('Бан', 'danger', () => adminSetBan(user.id, true)),
+      );
       if (user.online) {
         actions.appendChild(
           miniButton('🎭', '', () => {
@@ -2209,7 +2287,18 @@ function claimOwner(event) {
       state.me = result.me;
       renderMe();
     }
-    toast('Добро пожаловать, владелец', 'ok');
+    // Запоминаем пароль, чтобы вход сохранился после перезагрузки.
+    saveAdminPassword(password);
+    syncAdminChrome();
+    const role = myRole();
+    toast(
+      role === 'superadmin'
+        ? 'Добро пожаловать, главный админ'
+        : role === 'owner'
+          ? 'Добро пожаловать, владелец'
+          : 'Добро пожаловать, админ',
+      'ok',
+    );
     loadAdminData();
   };
 
@@ -2224,6 +2313,19 @@ function claimOwner(event) {
   state.socket.emit('admin:claim', { password }, (result) => {
     clearTimeout(timer);
     done(result);
+  });
+}
+
+function adminLogout() {
+  saveAdminPassword('');
+  state.socket?.emit('admin:logout', (result) => {
+    if (!result?.ok) {
+      toast(result?.error || 'Не удалось выйти из админки', 'err');
+      return;
+    }
+    toast('Вход в админку сброшен', 'ok');
+    closeAdmin();
+    renderMe();
   });
 }
 
@@ -2393,6 +2495,7 @@ function bindEvents() {
   $('btn-admin').addEventListener('click', openAdmin);
   $('admin-close').addEventListener('click', closeAdmin);
   $('admin-login-form').addEventListener('submit', claimOwner);
+  $('admin-logout').addEventListener('click', adminLogout);
 
   $('admin-modal').addEventListener('click', (event) => {
     if (event.target === $('admin-modal')) closeAdmin();

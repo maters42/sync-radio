@@ -1,13 +1,18 @@
 import { timingSafeEqual } from 'node:crypto';
 
 /** Вес ролей: чем больше, тем больше прав. */
-export const ROLE_WEIGHT = { user: 1, admin: 2, owner: 3 };
+export const ROLE_WEIGHT = { user: 1, admin: 2, owner: 3, superadmin: 4 };
 
 export const ROLE_LABEL = {
+  superadmin: 'Главный админ',
   owner: 'Владелец',
   admin: 'Админ',
   user: 'Слушатель',
 };
+
+export function rankOf(user) {
+  return ROLE_WEIGHT[user?.role] || 0;
+}
 
 function safeEqual(a, b) {
   const left = Buffer.from(String(a));
@@ -22,9 +27,14 @@ function safeEqual(a, b) {
  * просто поменяв имя.
  */
 export class Accounts {
-  constructor(store, { adminPassword = '' } = {}) {
+  constructor(store, { adminPassword = '', superPassword = '', ownerIds = [], superIds = [] } = {}) {
     this.store = store;
     this.adminPassword = String(adminPassword || '');
+    this.superPassword = String(superPassword || '');
+    // Клиенты, которым роль выдаётся всегда — даже если state.json потеряется
+    // (например, на хостинге с эфемерным диском).
+    this.ownerIds = new Set((ownerIds || []).filter(Boolean));
+    this.superIds = new Set((superIds || []).filter(Boolean));
     if (!this.store.data.users) this.store.data.users = {};
   }
 
@@ -37,11 +47,36 @@ export class Accounts {
   }
 
   isModerator(user) {
-    return (ROLE_WEIGHT[user?.role] || 0) >= ROLE_WEIGHT.admin;
+    return rankOf(user) >= ROLE_WEIGHT.admin;
   }
 
+  /** Владелец и главный админ. */
   isOwner(user) {
-    return user?.role === 'owner';
+    return rankOf(user) >= ROLE_WEIGHT.owner;
+  }
+
+  isSuperAdmin(user) {
+    return user?.role === 'superadmin';
+  }
+
+  /**
+   * Закрепление ролей из .env: клиент из SUPERADMIN_CLIENT_IDS всегда
+   * получает «главного админа», из OWNER_CLIENT_IDS — владельца.
+   * Понизить такую роль нельзя (setRole это учитывает).
+   */
+  applyEnvRole(clientId) {
+    const user = this.users[clientId];
+    if (!user) return null;
+    const target = this.superIds.has(clientId)
+      ? 'superadmin'
+      : this.ownerIds.has(clientId)
+        ? 'owner'
+        : null;
+    if (!target) return null;
+    if (user.role === target) return user;
+    user.role = target;
+    this.store.save();
+    return user;
   }
 
   /** Регистрирует или обновляет пользователя. */
@@ -71,36 +106,54 @@ export class Accounts {
     return { user, banned: false };
   }
 
-  /** Повышение до владельца по паролю из .env. */
-  claimOwner(clientId, password) {
-    if (!this.adminPassword) {
-      return { ok: false, error: 'ADMIN_PASSWORD не задан в .env — вход владельца отключён' };
-    }
-    if (!safeEqual(password || '', this.adminPassword)) {
-      return { ok: false, error: 'Неверный пароль администратора' };
+  /** Повышение по паролю из .env: главный админ или владелец. */
+  claimAccess(clientId, password) {
+    if (!this.adminPassword && !this.superPassword) {
+      return { ok: false, error: 'Пароли не заданы в .env — вход отключён' };
     }
     const user = this.users[clientId];
     if (!user) return { ok: false, error: 'Сначала войдите в комнату' };
-    user.role = 'owner';
-    this.store.save();
-    return { ok: true, user };
+
+    if (this.superPassword && safeEqual(password || '', this.superPassword)) {
+      user.role = 'superadmin';
+      this.store.save();
+      return { ok: true, user };
+    }
+    if (this.adminPassword && safeEqual(password || '', this.adminPassword)) {
+      // Пароль владельца не должен понижать закреплённого главного админа.
+      if (user.role !== 'superadmin') user.role = 'owner';
+      this.store.save();
+      return { ok: true, user };
+    }
+    return { ok: false, error: 'Неверный пароль администратора' };
+  }
+
+  /** Оставлено для совместимости: вход владельца. */
+  claimOwner(clientId, password) {
+    return this.claimAccess(clientId, password);
   }
 
   /**
-   * Выдать/снять роль. Только владелец.
-   * Роль owner выдаётся исключительно паролем, вручную — нельзя.
+   * Выдать/снять роль. Владелец раздаёт админку и слушателя,
+   * главный админ — ещё и главного админа.
+   * Роль выше своей выдать нельзя, равного по рангу изменить нельзя.
    */
   setRole(actor, targetId, role) {
     if (!this.isOwner(actor)) return { ok: false, error: 'Только владелец может менять роли' };
-    if (role !== 'admin' && role !== 'user') {
-      return { ok: false, error: 'Можно выдать только «админ» или «слушатель»' };
+    if (role !== 'admin' && role !== 'user' && role !== 'superadmin') {
+      return { ok: false, error: 'Неизвестная роль' };
+    }
+    if (role === 'superadmin' && !this.isSuperAdmin(actor)) {
+      return { ok: false, error: 'Главного админа назначает только главный админ' };
     }
     if (targetId === actor.id) {
       return { ok: false, error: 'Нельзя менять собственную роль' };
     }
     const target = this.users[targetId];
     if (!target) return { ok: false, error: 'Пользователь не найден' };
-    if (target.role === 'owner') return { ok: false, error: 'Нельзя менять роль владельца' };
+    if (rankOf(target) >= rankOf(actor)) {
+      return { ok: false, error: 'Нельзя менять роль равного или старшего' };
+    }
     target.role = role;
     this.store.save();
     return { ok: true, user: target };
@@ -111,9 +164,8 @@ export class Accounts {
     if (targetId === actor.id) return { ok: false, error: 'Нельзя забанить себя' };
     const target = this.users[targetId];
     if (!target) return { ok: false, error: 'Пользователь не найден' };
-    if (target.role === 'owner') return { ok: false, error: 'Владельца забанить нельзя' };
-    if (target.role === 'admin' && !this.isOwner(actor)) {
-      return { ok: false, error: 'Банить админов может только владелец' };
+    if (rankOf(target) >= rankOf(actor)) {
+      return { ok: false, error: 'Этого пользователя забанить нельзя' };
     }
     target.banned = Boolean(banned);
     this.store.save();

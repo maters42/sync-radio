@@ -15,7 +15,7 @@
       href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="styles.css?v=7" />
+    <link rel="stylesheet" href="styles.css?v=8" />
   </head>
   <body>
     <div class="scanlines" aria-hidden="true"></div>
@@ -435,72 +435,88 @@
 
     <!-- ---------------------------------------------------- админ-панель -->
     <div id="admin-modal" class="modal" hidden>
-      <div class="modal-card">
-        <div class="modal-head">
-          <h2 id="admin-title">Админ-панель</h2>
-          <button class="modal-close" id="admin-close" title="Закрыть">✕</button>
-        </div>
+      <div class="modal-card" id="admin-card">
+        <aside class="admin-sidebar" id="admin-sidebar" hidden>
+          <div class="ilya-mark">
+            <span class="ilya-line">Илюха</span>
+            <span class="ilya-line ilya-accent">питух</span>
+          </div>
+          <div class="ilya-divider"></div>
+          <p class="ilya-sub">главный админ<br />Sync Radio</p>
+          <div class="ilya-badge">SUPERUSER</div>
+        </aside>
 
-        <div id="admin-login" class="admin-login" hidden>
-          <p class="muted">
-            Введите пароль владельца, чтобы получить полный доступ к управлению комнатой.
-            Пароль задаётся в <code>ADMIN_PASSWORD</code> в файле <code>.env</code>.
-          </p>
-          <form id="admin-login-form" class="admin-login-form">
-            <input id="admin-password" type="password" placeholder="Пароль администратора" autocomplete="current-password" />
-            <button class="btn primary" type="submit">Войти</button>
-          </form>
-          <p id="admin-login-error" class="error" hidden></p>
-        </div>
-
-        <div id="admin-content" hidden>
-          <div class="admin-who" id="admin-who"></div>
-
-          <section class="admin-section">
-            <h3>Модерация</h3>
-            <div class="admin-actions">
-              <button class="btn ghost" id="admin-skip">Пропустить трек</button>
-              <button class="btn ghost" id="admin-pause">Пауза / играть</button>
-              <button class="btn danger" id="admin-clear">Очистить очередь</button>
+        <div class="admin-main">
+          <div class="modal-head">
+            <h2 id="admin-title">Админ-панель</h2>
+            <div class="admin-head-actions">
+              <button class="admin-logout" id="admin-logout" hidden>Сменить</button>
+              <button class="modal-close" id="admin-close" title="Закрыть">✕</button>
             </div>
-          </section>
+          </div>
 
-          <section class="admin-section" id="admin-pranks">
-            <h3>Шалости <span class="card-tag">FUN</span></h3>
-            <p class="hint">
-              Безобидные приколы: выберите участника в сети и устройте ему шалость.
-              Эффект увидит только он, всё откатится само через несколько секунд.
+          <div id="admin-login" class="admin-login" hidden>
+            <p class="muted">
+              Введите пароль администратора, чтобы получить доступ к управлению комнатой.
+              Пароль задаётся в <code>ADMIN_PASSWORD</code> или <code>SUPERADMIN_PASSWORD</code> в файле <code>.env</code>.
+              Вход запоминается в этом браузере.
             </p>
-            <div class="prank-controls">
-              <select id="prank-target"></select>
-              <input id="prank-text" maxlength="120" placeholder="Текст для «Сообщение»" />
-            </div>
-            <div class="prank-grid" id="prank-grid"></div>
-            <div class="prank-global">
-              <span class="muted">Сразу для всех:</span>
-              <div class="prank-grid" id="prank-global-grid"></div>
-            </div>
-          </section>
+            <form id="admin-login-form" class="admin-login-form">
+              <input id="admin-password" type="password" placeholder="Пароль администратора" autocomplete="current-password" />
+              <button class="btn primary" type="submit">Войти</button>
+            </form>
+            <p id="admin-login-error" class="error" hidden></p>
+          </div>
 
-          <section class="admin-section">
-            <h3>Пользователи <span class="count" id="admin-users-count">0</span></h3>
-            <ul class="admin-users" id="admin-users"></ul>
-          </section>
+          <div id="admin-content" hidden>
+            <div class="admin-who" id="admin-who"></div>
 
-          <section class="admin-section" id="admin-access">
-            <h3>Доступ к сайту</h3>
-            <div id="admin-links"></div>
-            <p class="hint">
-              Для доступа из интернета запустите <code>start-public.bat</code> —
-              он поднимет защищённый туннель и покажет публичную ссылку.
-            </p>
-          </section>
+            <section class="admin-section">
+              <h3>Модерация</h3>
+              <div class="admin-actions">
+                <button class="btn ghost" id="admin-skip">Пропустить трек</button>
+                <button class="btn ghost" id="admin-pause">Пауза / играть</button>
+                <button class="btn danger" id="admin-clear">Очистить очередь</button>
+              </div>
+            </section>
+
+            <section class="admin-section" id="admin-pranks">
+              <h3>Шалости <span class="card-tag">FUN</span></h3>
+              <p class="hint">
+                Безобидные приколы: выберите участника в сети и устройте ему шалость.
+                Эффект увидит только он, всё откатится само через несколько секунд.
+              </p>
+              <div class="prank-controls">
+                <select id="prank-target"></select>
+                <input id="prank-text" maxlength="120" placeholder="Текст для «Сообщение»" />
+              </div>
+              <div class="prank-grid" id="prank-grid"></div>
+              <div class="prank-global">
+                <span class="muted">Сразу для всех:</span>
+                <div class="prank-grid" id="prank-global-grid"></div>
+              </div>
+            </section>
+
+            <section class="admin-section">
+              <h3>Пользователи <span class="count" id="admin-users-count">0</span></h3>
+              <ul class="admin-users" id="admin-users"></ul>
+            </section>
+
+            <section class="admin-section" id="admin-access">
+              <h3>Доступ к сайту</h3>
+              <div id="admin-links"></div>
+              <p class="hint">
+                Для доступа из интернета запустите <code>start-public.bat</code> —
+                он поднимет защищённый туннель и покажет публичную ссылку.
+              </p>
+            </section>
+          </div>
         </div>
       </div>
     </div>
 
     <script src="https://www.youtube.com/iframe_api"></script>
     <script src="/socket.io/socket.io.js"></script>
-    <script src="app.js?v=7"></script>
+    <script src="app.js?v=8"></script>
   </body>
 </html>

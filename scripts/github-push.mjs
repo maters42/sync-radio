@@ -128,7 +128,20 @@ async function main() {
   }
 
   // 3. Текущая ветка (если репозиторий пустой — её нет)
-  const ref = await api('GET', `/repos/${owner}/${REPO_NAME}/git/ref/heads/main`);
+  let ref = await api('GET', `/repos/${owner}/${REPO_NAME}/git/ref/heads/main`);
+  if (!ref.ok) {
+    // Пустой репозиторий: GitHub не даёт создавать блобы, пока нет ни одного
+    // коммита. Делаем стартовый коммит через Contents API.
+    console.log('Репозиторий пустой — создаю первый коммит…');
+    const seed = await api('PUT', `/repos/${owner}/${REPO_NAME}/contents/.gitignore`, {
+      message: 'init',
+      content: Buffer.from('node_modules/\n.env\ndata/\n').toString('base64'),
+    });
+    if (!seed.ok) fail('Стартовый коммит', seed);
+    ref = await api('GET', `/repos/${owner}/${REPO_NAME}/git/ref/heads/main`);
+    if (!ref.ok) fail('Чтение ветки main', ref);
+  }
+
   let parentSha = null;
   let baseTree = null;
   if (ref.ok) {
@@ -136,8 +149,6 @@ async function main() {
     const commit = await api('GET', `/repos/${owner}/${REPO_NAME}/git/commits/${parentSha}`);
     if (commit.ok) baseTree = commit.data.tree?.sha || null;
     console.log(`Обновляю ветку main (${parentSha.slice(0, 7)})`);
-  } else {
-    console.log('Первая заливка — создаю ветку main');
   }
 
   // 4. Блобы

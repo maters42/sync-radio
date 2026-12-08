@@ -1030,6 +1030,179 @@ input {
   background: rgba(255, 255, 255, 0.12);
 }
 
+/* ------------------------------------------------ главный админ: Илюха */
+
+#admin-card {
+  max-width: 620px;
+}
+
+#admin-card.has-sidebar {
+  max-width: 840px;
+  display: flex;
+  padding: 0;
+  overflow: hidden;
+}
+
+#admin-card.has-sidebar .admin-main {
+  flex: 1;
+  min-width: 0;
+  padding: 22px;
+  overflow-y: auto;
+}
+
+.admin-sidebar {
+  flex: none;
+  width: 190px;
+  padding: 26px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  background:
+    radial-gradient(circle at 20% 0%, rgba(69, 214, 245, 0.16), transparent 60%),
+    linear-gradient(180deg, rgba(139, 92, 246, 0.16), rgba(5, 8, 10, 0.2));
+  border-right: 1px solid var(--border-strong);
+  position: relative;
+  overflow: hidden;
+}
+
+.admin-sidebar[hidden] {
+  display: none;
+}
+
+.admin-sidebar::after {
+  content: "";
+  position: absolute;
+  inset: auto -40% -30% -40%;
+  height: 160px;
+  background: radial-gradient(circle, rgba(69, 214, 245, 0.14), transparent 70%);
+  pointer-events: none;
+}
+
+.ilya-mark {
+  display: flex;
+  flex-direction: column;
+  line-height: 0.92;
+  gap: 2px;
+}
+
+.ilya-line {
+  font-size: 32px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  text-transform: uppercase;
+  color: var(--text);
+}
+
+.ilya-line.ilya-accent {
+  color: #45d6f5;
+  text-shadow: 0 0 20px rgba(69, 214, 245, 0.45);
+}
+
+.ilya-divider {
+  height: 2px;
+  width: 46px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #45d6f5, #8b5cf6);
+  box-shadow: 0 0 12px rgba(69, 214, 245, 0.5);
+}
+
+.ilya-sub {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.ilya-badge {
+  align-self: flex-start;
+  margin-top: auto;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 9.5px;
+  letter-spacing: 0.18em;
+  padding: 4px 9px;
+  border-radius: 999px;
+  color: #04161c;
+  background: linear-gradient(135deg, #7ce8ff, #45d6f5);
+  box-shadow: 0 0 16px rgba(69, 214, 245, 0.35);
+}
+
+.admin-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.admin-logout {
+  border: 1px solid var(--border-strong);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 7px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: 0.16s ease;
+}
+
+.admin-logout:hover {
+  color: var(--text);
+  border-color: rgba(69, 214, 245, 0.5);
+  background: rgba(69, 214, 245, 0.12);
+}
+
+.admin-logout[hidden] {
+  display: none;
+}
+
+.role-badge.superadmin {
+  background: linear-gradient(135deg, #45d6f5, #8b5cf6);
+  color: #04121a;
+  box-shadow: 0 0 10px rgba(69, 214, 245, 0.35);
+}
+
+@media (max-width: 640px) {
+  #admin-card.has-sidebar {
+    flex-direction: column;
+    overflow-y: auto;
+  }
+
+  #admin-card.has-sidebar .admin-main {
+    overflow: visible;
+    padding: 18px;
+  }
+
+  .admin-sidebar {
+    width: auto;
+    flex-direction: row;
+    align-items: center;
+    gap: 14px;
+    padding: 16px 18px;
+    border-right: none;
+    border-bottom: 1px solid var(--border-strong);
+  }
+
+  .admin-sidebar .ilya-badge {
+    margin-top: 0;
+    margin-left: auto;
+  }
+
+  .ilya-line {
+    font-size: 22px;
+  }
+
+  .ilya-sub {
+    display: none;
+  }
+
+  .ilya-divider {
+    width: 2px;
+    height: 30px;
+  }
+}
+
 .admin-login {
   display: flex;
   flex-direction: column;
