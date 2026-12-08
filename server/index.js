@@ -10,6 +10,7 @@ import { JsonStore } from './db.js';
 import { Accounts, ROLE_LABEL } from './auth.js';
 import { Radio } from './store.js';
 import { Community } from './community.js';
+import { TARGET_PRANKS, GLOBAL_PRANKS, isTargetPrank, isGlobalPrank } from './pranks.js';
 import { resolveTrack } from './resolver.js';
 import { DiscordBot } from './discord.js';
 
@@ -143,6 +144,19 @@ function broadcast() {
 
 function sendError(socket, message) {
   socket.emit('error-message', message);
+}
+
+/** Все сокеты конкретного пользователя (человек может сидеть с двух устройств). */
+function socketsOf(userId) {
+  const list = [];
+  for (const [socketId, online] of onlineUsers.entries()) {
+    if (online.id === userId) list.push(socketId);
+  }
+  return list;
+}
+
+function emitToUser(userId, event, payload) {
+  for (const socketId of socketsOf(userId)) io.to(socketId).emit(event, payload);
 }
 
 function isModerator(user) {
@@ -431,6 +445,63 @@ io.on('connection', (socket) => {
     const ok = community.removePoll(String(id || ''));
     if (ok) broadcast();
     ack?.({ ok });
+  });
+
+  // ------------------------------------------------------------- шалости
+  // Безобидные приколы для админов: точечные эффекты участнику и пара общих.
+  const PRANK_COOLDOWN_MS = 8000;
+  const prankCooldown = new Map(); // targetId -> timestamp последней шалости
+
+  socket.on('prank', (payload = {}, ack) => {
+    const user = userFrom(socket);
+    if (!isModerator(user)) return ack?.({ ok: false, error: 'Шалить может только администратор' });
+
+    const kind = String(payload.kind || '');
+    if (!isTargetPrank(kind)) return ack?.({ ok: false, error: 'Неизвестная шалость' });
+
+    const target = accounts.get(String(payload.targetId || ''));
+    if (!target) return ack?.({ ok: false, error: 'Участник не найден' });
+    if (target.id === user.id) return ack?.({ ok: false, error: 'Над собой шалить неинтересно' });
+    if (target.role === 'owner') return ack?.({ ok: false, error: 'Над владельцем шалить нельзя' });
+    if (!socketsOf(target.id).length) return ack?.({ ok: false, error: 'Участник не в сети' });
+
+    const last = prankCooldown.get(target.id) || 0;
+    if (Date.now() - last < PRANK_COOLDOWN_MS) {
+      return ack?.({ ok: false, error: 'Дайте участнику выдохнуть — пара секунд' });
+    }
+
+    const text = String(payload.text || '').trim().slice(0, 120);
+    if (kind === 'message' && !text) return ack?.({ ok: false, error: 'Введите текст сообщения' });
+
+    prankCooldown.set(target.id, Date.now());
+    emitToUser(target.id, 'prank', {
+      id: randomUUID(),
+      kind,
+      text,
+      at: Date.now(),
+      from: { id: user.id, name: user.name, color: user.color },
+    });
+    radio.log(`${user.name} → ${target.name}: шалость «${TARGET_PRANKS[kind]}»`, 'admin');
+    broadcast();
+    ack?.({ ok: true, target: target.name, kind });
+  });
+
+  socket.on('prank-all', (payload = {}, ack) => {
+    const user = userFrom(socket);
+    if (!isModerator(user)) return ack?.({ ok: false, error: 'Нет прав' });
+
+    const kind = String(payload.kind || '');
+    if (!isGlobalPrank(kind)) return ack?.({ ok: false, error: 'Неизвестная шалость' });
+
+    io.emit('prank', {
+      id: randomUUID(),
+      kind,
+      at: Date.now(),
+      from: { id: user.id, name: user.name, color: user.color },
+    });
+    radio.log(`${user.name} устроил всем ${GLOBAL_PRANKS[kind]}`, 'admin');
+    broadcast();
+    ack?.({ ok: true, kind });
   });
 
   // ------------------------------------------------------------- админка

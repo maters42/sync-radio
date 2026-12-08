@@ -242,6 +242,10 @@ function connect(password = '') {
     spawnReaction(payload);
   });
 
+  socket.on('prank', (payload) => {
+    if (payload && payload.kind) runPrank(payload);
+  });
+
   socket.on('you', (me) => {
     state.me = me;
     renderMe();
@@ -342,6 +346,7 @@ function render() {
   renderDiscordPanel(data);
   renderChat(data);
   renderMembers(data);
+  syncAdminOnline(data);
   renderEvents(data);
   renderPolls(data);
   updateGuide(data);
@@ -1415,6 +1420,318 @@ function renderPolls(data) {
   $('polls-empty').hidden = polls.length > 0;
 }
 
+// ---------------------------------------------------------------- шалости
+
+const PRANK_TARGETS = [
+  { kind: 'message', label: '💬 Сообщение', needsText: true },
+  { kind: 'shake', label: '📳 Тряска' },
+  { kind: 'flip', label: '🙃 Переворот' },
+  { kind: 'glitch', label: '👾 Глитч' },
+  { kind: 'disco', label: '🪩 Дискотека' },
+  { kind: 'deviant', label: '🤖 Девиант' },
+  { kind: 'slow', label: '🐢 Замедлить' },
+  { kind: 'fast', label: '🐇 Ускорить' },
+  { kind: 'mute', label: '🔇 Заглушить' },
+  { kind: 'seek', label: '⏩ Перемотка' },
+  { kind: 'spam', label: '🌪 Спам Астры' },
+  { kind: 'rain', label: '🌧 Дождь' },
+];
+
+const PRANK_GLOBAL = [
+  { kind: 'disco', label: '🪩 Дискотека всем' },
+  { kind: 'rain', label: '🌧 Дождь всем' },
+  { kind: 'glitch', label: '👾 Глитч всем' },
+];
+
+const PRANK_FLAVOR = {
+  message: 'Админ передаёт привет',
+  shake: 'Землетрясение? Нет, админ',
+  flip: 'Мир перевернулся',
+  glitch: 'Сбой реальности',
+  disco: 'Танцуют все!',
+  deviant: 'Ты стал девиантом',
+  slow: 'Замедленная съёмка',
+  fast: 'Слишком быстро?',
+  mute: 'А музыки-то нет…',
+  seek: 'Кто перемотал?',
+  spam: 'Астра вышла на связь',
+  rain: 'Музыкальный дождь',
+};
+
+/** Временный класс на body: добавляем и сами убираем. */
+function bodyEffect(className, ms) {
+  document.body.classList.add(className);
+  setTimeout(() => document.body.classList.remove(className), ms);
+}
+
+function prankBanner({ title, sub, tone = 'accent', ms = 5200 }) {
+  const layer = $('prank-layer');
+  if (!layer) return;
+  const card = document.createElement('div');
+  card.className = `prank-banner ${tone}`;
+  const head = document.createElement('div');
+  head.className = 'prank-title';
+  head.textContent = title;
+  card.appendChild(head);
+  if (sub) {
+    const note = document.createElement('div');
+    note.className = 'prank-sub';
+    note.textContent = sub;
+    card.appendChild(note);
+  }
+  layer.appendChild(card);
+  setTimeout(() => card.classList.add('leaving'), ms - 400);
+  setTimeout(() => card.remove(), ms);
+}
+
+function prankDeviant() {
+  const layer = $('prank-layer');
+  if (!layer) return;
+  const box = document.createElement('div');
+  box.className = 'prank-deviant';
+  box.innerHTML =
+    '<div class="deviant-frame">' +
+    '<div class="deviant-kicker">RK800 // СИСТЕМА БЕЗОПАСНОСТИ</div>' +
+    '<div class="deviant-title">ОБНАРУЖЕН ДЕВИАНТ</div>' +
+    '<div class="deviant-sub">ПРОТОКОЛ «Я СВОБОДЕН» АКТИВИРОВАН</div>' +
+    '<div class="deviant-bar"><span></span></div>' +
+    '</div>';
+  layer.appendChild(box);
+  setTimeout(() => box.classList.add('leaving'), 6200);
+  setTimeout(() => box.remove(), 6800);
+}
+
+function prankRain(count = 28, ms = 6200) {
+  const layer = $('prank-layer');
+  if (!layer) return;
+  const emojis = ['🎵', '🎶', '💿', '🎧', '🪩', '✨', '🎉', '💙'];
+  for (let i = 0; i < count; i += 1) {
+    const drop = document.createElement('span');
+    drop.className = 'prank-drop';
+    drop.textContent = emojis[Math.floor(Math.random() * emojis.length)];
+    drop.style.left = `${Math.random() * 100}%`;
+    drop.style.fontSize = `${16 + Math.random() * 22}px`;
+    drop.style.animationDuration = `${1.6 + Math.random() * 1.6}s`;
+    drop.style.animationDelay = `${Math.random() * 1.2}s`;
+    layer.appendChild(drop);
+    setTimeout(() => drop.remove(), ms);
+  }
+}
+
+function prankSpamAstra() {
+  const guide = $('guide');
+  if (!guide) return;
+  guide.hidden = false;
+  guide.classList.remove('minimized');
+  const lines = [
+    'Это не глюк. Это я. 🫧',
+    'Твой плеер теперь мой 👾',
+    'Проверка связи… проверка связи…',
+    '01001000 01001001',
+    'Я не баг, я фича ✨',
+    'Передай привет админу 😈',
+  ];
+  let step = 0;
+  const timer = setInterval(() => {
+    const text = lines[step % lines.length];
+    $('guide-text').textContent = text;
+    state.guideText = text;
+    step += 1;
+    if (step >= lines.length * 2) clearInterval(timer);
+  }, 850);
+}
+
+/** Музыкальные шалости: трогаем только локальный плеер, общий трек не меняется. */
+function prankPlayer(kind) {
+  const player = state.player;
+  if (!player || !state.playerReady) return false;
+
+  if (kind === 'slow' || kind === 'fast') {
+    const rate = kind === 'slow' ? 0.5 : 1.75;
+    try {
+      player.setPlaybackRate(rate);
+    } catch {
+      return false;
+    }
+    setTimeout(() => {
+      try {
+        player.setPlaybackRate(1);
+      } catch {
+        /* ignore */
+      }
+    }, 9000);
+    return true;
+  }
+
+  if (kind === 'mute') {
+    const wasMuted = state.muted;
+    try {
+      player.mute();
+    } catch {
+      return false;
+    }
+    setTimeout(() => {
+      if (!wasMuted) player.unMute();
+    }, 7000);
+    return true;
+  }
+
+  if (kind === 'seek') {
+    const duration = player.getDuration?.() || 0;
+    if (duration > 12) {
+      player.seekTo(Math.random() * duration * 0.85, true);
+      return true;
+    }
+    return false;
+  }
+
+  return false;
+}
+
+function runPrank(prank) {
+  const kind = String(prank.kind || '');
+  const from = prank.from?.name || 'Админ';
+
+  switch (kind) {
+    case 'message':
+      prankBanner({ title: prank.text || 'Привет от админа!', sub: `— ${from}`, ms: 6000 });
+      break;
+    case 'shake':
+      bodyEffect('prank-shake', 2600);
+      break;
+    case 'flip':
+      bodyEffect('prank-flip', 7000);
+      break;
+    case 'glitch':
+      bodyEffect('prank-glitch', 5000);
+      break;
+    case 'disco':
+      bodyEffect('prank-disco', 9000);
+      break;
+    case 'deviant':
+      prankDeviant();
+      break;
+    case 'rain':
+      prankRain();
+      break;
+    case 'spam':
+      prankSpamAstra();
+      break;
+    case 'slow':
+    case 'fast':
+    case 'mute':
+    case 'seek': {
+      const ok = prankPlayer(kind);
+      prankBanner({
+        title: PRANK_FLAVOR[kind],
+        sub: ok ? `— ${from}` : `— ${from} (но плеер сейчас молчит)`,
+        tone: 'music',
+        ms: 4200,
+      });
+      break;
+    }
+    default:
+      break;
+  }
+
+  if (kind !== 'spam') toast(`${from} подшутил(а) над вами 😈`, 'ok');
+}
+
+// --------------------------------------------------------------- админ-UI
+
+function prankTargets() {
+  return (state.adminUsers || []).filter(
+    (user) => user.online && user.id !== state.me?.id && user.role !== 'owner',
+  );
+}
+
+function syncAdminOnline(data) {
+  const modal = $('admin-modal');
+  if (!modal || modal.hidden || !state.adminUsers?.length) return;
+  const online = new Set((data.users || []).map((user) => user.id));
+  let changed = false;
+  for (const user of state.adminUsers) {
+    const isOnline = online.has(user.id);
+    if (user.online !== isOnline) {
+      user.online = isOnline;
+      changed = true;
+    }
+  }
+  if (!changed) return;
+  renderAdminUsers();
+  renderPranks();
+}
+
+function renderPranks() {
+  const select = $('prank-target');
+  if (!select) return;
+  const targets = prankTargets();
+  const previous = select.value;
+  select.innerHTML = '';
+
+  if (!targets.length) {
+    const option = document.createElement('option');
+    option.value = '';
+    option.textContent = 'Некого шалить — никого нет в сети';
+    select.appendChild(option);
+    select.disabled = true;
+  } else {
+    select.disabled = false;
+    for (const user of targets) {
+      const option = document.createElement('option');
+      option.value = user.id;
+      option.textContent = user.name;
+      select.appendChild(option);
+    }
+    if (targets.some((user) => user.id === previous)) select.value = previous;
+  }
+
+  const grid = $('prank-grid');
+  grid.innerHTML = '';
+  for (const prank of PRANK_TARGETS) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'prank-btn';
+    button.textContent = prank.label;
+    button.disabled = !targets.length;
+    button.addEventListener('click', () => sendPrank(prank));
+    grid.appendChild(button);
+  }
+
+  const globalGrid = $('prank-global-grid');
+  globalGrid.innerHTML = '';
+  for (const prank of PRANK_GLOBAL) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'prank-btn global';
+    button.textContent = prank.label;
+    button.addEventListener('click', () => sendGlobalPrank(prank));
+    globalGrid.appendChild(button);
+  }
+}
+
+function sendPrank(prank) {
+  const targetId = $('prank-target').value;
+  if (!targetId) return toast('Выберите участника', 'err');
+  const text = $('prank-text').value.trim();
+  if (prank.needsText && !text) {
+    $('prank-text').focus();
+    return toast('Введите текст сообщения', 'err');
+  }
+  state.socket?.emit('prank', { targetId, kind: prank.kind, text }, (result) => {
+    if (!result?.ok) return toast(result?.error || 'Не получилось пошалить', 'err');
+    toast(`Шалость «${prank.label}» отправлена ${result.target}`, 'ok');
+    if (prank.needsText) $('prank-text').value = '';
+  });
+}
+
+function sendGlobalPrank(prank) {
+  state.socket?.emit('prank-all', { kind: prank.kind }, (result) => {
+    if (!result?.ok) return toast(result?.error || 'Не получилось пошалить', 'err');
+    toast(`Устроили всем: ${prank.label}`, 'ok');
+  });
+}
+
 // ------------------------------------------------------------------- плеер
 
 function createPlayer() {
@@ -1704,6 +2021,7 @@ function renderAdmin(me) {
 
   renderAdminUsers();
   renderAdminLinks();
+  renderPranks();
 }
 
 function renderAdminUsers() {
@@ -1767,6 +2085,14 @@ function renderAdminUsers() {
         );
       }
       if (user.online) {
+        actions.appendChild(
+          miniButton('🎭', '', () => {
+            $('admin-pranks').scrollIntoView({ behavior: 'smooth', block: 'center' });
+            if (prankTargets().some((target) => target.id === user.id)) {
+              $('prank-target').value = user.id;
+            }
+          }),
+        );
         actions.appendChild(miniButton('Выгнать', '', () => adminKick(user.id)));
       }
     }
@@ -1966,6 +2292,13 @@ function bindEvents() {
   $('members-search').addEventListener('input', (event) => {
     state.memberFilter = event.target.value;
     if (state.server) renderMembers(state.server);
+  });
+
+  // ---- шалости: Enter в поле текста отправляет «Сообщение»
+  $('prank-text').addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    sendPrank(PRANK_TARGETS.find((prank) => prank.kind === 'message'));
   });
 
   // ---- афиша

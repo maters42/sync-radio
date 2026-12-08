@@ -15,7 +15,7 @@
       href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="styles.css?v=6" />
+    <link rel="stylesheet" href="styles.css?v=7" />
   </head>
   <body>
     <div class="scanlines" aria-hidden="true"></div>
@@ -337,6 +337,9 @@
     <!-- --------------------------------------------------- слой реакций -->
     <div id="reaction-layer" class="reaction-layer" aria-hidden="true"></div>
 
+    <!-- --------------------------------------------------- слой шалостей -->
+    <div id="prank-layer" class="prank-layer" aria-hidden="true"></div>
+
     <!-- ------------------------------------------------------- гид Астра -->
     <div id="guide" class="guide" hidden>
       <div class="guide-bubble" id="guide-bubble">
@@ -416,6 +419,7 @@
               <div class="about-feature"><span>◈</span> Голосования за что угодно</div>
               <div class="about-feature"><span>◈</span> Каталог участников и роли</div>
               <div class="about-feature"><span>◈</span> Топ DJ, реакции и достижения</div>
+              <div class="about-feature"><span>◈</span> Шалости админов для хорошего настроения</div>
             </div>
           </section>
 
@@ -461,6 +465,23 @@
             </div>
           </section>
 
+          <section class="admin-section" id="admin-pranks">
+            <h3>Шалости <span class="card-tag">FUN</span></h3>
+            <p class="hint">
+              Безобидные приколы: выберите участника в сети и устройте ему шалость.
+              Эффект увидит только он, всё откатится само через несколько секунд.
+            </p>
+            <div class="prank-controls">
+              <select id="prank-target"></select>
+              <input id="prank-text" maxlength="120" placeholder="Текст для «Сообщение»" />
+            </div>
+            <div class="prank-grid" id="prank-grid"></div>
+            <div class="prank-global">
+              <span class="muted">Сразу для всех:</span>
+              <div class="prank-grid" id="prank-global-grid"></div>
+            </div>
+          </section>
+
           <section class="admin-section">
             <h3>Пользователи <span class="count" id="admin-users-count">0</span></h3>
             <ul class="admin-users" id="admin-users"></ul>
@@ -480,6 +501,6 @@
 
     <script src="https://www.youtube.com/iframe_api"></script>
     <script src="/socket.io/socket.io.js"></script>
-    <script src="app.js?v=6"></script>
+    <script src="app.js?v=7"></script>
   </body>
 </html>
